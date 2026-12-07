@@ -351,7 +351,15 @@ struct Requirement: Codable {
         return parts.isEmpty ? nil : parts.joined(separator: " | ")
     }
     func matches(_ query: String) -> Bool {
-        query.isEmpty || ([title, id] + (members ?? []).flatMap { [$0.id, $0.title] } + (repos ?? []) + (branches ?? []).compactMap(\.name)).joined(separator: " ").localizedCaseInsensitiveContains(query)
+        if query.isEmpty { return true }
+        var fields: [String] = [title, id]
+        for member in members ?? [] {
+            fields.append(member.id)
+            fields.append(member.title)
+        }
+        fields.append(contentsOf: repos ?? [])
+        fields.append(contentsOf: (branches ?? []).compactMap(\.name))
+        return fields.joined(separator: " ").localizedCaseInsensitiveContains(query)
     }
     var identityLabel: String { (members?.isEmpty == false) ? "合并任务 · \(members!.count) 项需求" : "#\(id)" }
     var groupContext: String {

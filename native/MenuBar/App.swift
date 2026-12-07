@@ -616,93 +616,103 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let recoverConnection = allowBridgeRecovery && !bridgeAvailable && (lastBridgeRecovery.map { Date().timeIntervalSince($0) >= 30 } ?? true)
         if recoverConnection { lastBridgeRecovery = Date() }
         DispatchQueue.global(qos: .utility).async {
-            let result = Result {
+            let result = Result<Data, Error> { () -> Data in
                 if recoverConnection { try bridge.ensureRunning(workspace: workspace) }
                 return try bridge.request("snapshot")
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }; self.bridgeLoading = false
-                switch result {
-                case .success(let data):
-                    do {
-                        let snapshot = try JSONDecoder().decode(BridgeSnapshot.self, from: data)
-                        let wasAvailable = self.bridgeAvailable; self.bridgeAvailable = true
-                        // The agent's writer connection can recover SQLite's
-                        // WAL before the native read-only connection reopens it.
-                        if !wasAvailable { self.refresh(includeBridge: false) }
-                        if !self.switchingClient, let rawClient = snapshot.activeClient, let parsed = ClientID(rawValue: rawClient) {
-                            self.activeClient = parsed
-                            UserDefaults.standard.set(parsed.rawValue, forKey: "selectedWorkbenchClient")
-                        }
-                        if let clients = snapshot.clients { self.clientStatuses = clients }
-                        if let tokenSummary = snapshot.testToken {
-                            self.testTokenSummary = tokenSummary
-                            self.updateTestTokenUI()
-                        }
-                        self.activityStatus = snapshot.activity.status
-                        self.activityThreads = snapshot.activity.threads
-                        self.activity = Dictionary(snapshot.activity.threads.map { ($0.threadId, $0) }, uniquingKeysWith: { first, _ in first })
-                        self.receipts = snapshot.continuations
-                        let draftStates = snapshot.drafts ?? [:]
-                        if self.drafts.mapValues({ $0.status }) != draftStates.mapValues({ $0.status }) {
-                            self.drafts = draftStates
-                            self.refresh(includeBridge: false)
-                        }
-                        if let incomingSchedules = snapshot.schedules, incomingSchedules != self.iterationSchedules {
-                            self.iterationSchedules = incomingSchedules
-                            if self.showingScheduleView && !self.isEditingScheduleField() { self.render() }
-                        }
-                        self.tokenUsage = snapshot.usage
-                        self.refreshSnapshot = snapshot.requirementRefresh
-                        if let ts = snapshot.timestamps { self.timestamps = ts }
-                        self.notifyStatusChanged()
-                        self.updateFooter()
-                        if snapshot.requirementRefresh.status == "running" {
-                            self.showNotice(snapshot.requirementRefresh.message ?? "正在同步飞书需求…")
-                        } else if self.latestRefresh != snapshot.requirementRefresh.status && ["succeeded", "failed"].contains(snapshot.requirementRefresh.status) {
-                            self.showNotice(snapshot.requirementRefresh.message ?? "同步已结束", warning: snapshot.requirementRefresh.status == "failed")
-                            if snapshot.requirementRefresh.status == "succeeded" { self.refreshSummaryExpanded = true }
-                            self.refresh(includeBridge: false)
-                        }
-                        self.latestRefresh = snapshot.requirementRefresh.status
-                        // Poll timestamps do not require rebuilding native cards.
-                        var usageState: [String: Any] = [:]
-                        if let usage = snapshot.usage {
-                            usageState = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(usage))) as? [String: Any] ?? [:]
-                            usageState.removeValue(forKey: "indexedAt")
-                        }
-                        let stateSignature = try JSONSerialization.data(withJSONObject: [
-                            "activeClient": snapshot.activeClient ?? self.activeClient.rawValue,
-                            "activityStatus": snapshot.activity.status,
-                            "activity": snapshot.activity.threads.map { ["id": $0.threadId, "status": $0.status, "client": $0.client ?? "", "title": $0.title ?? ""] },
-                            "receipts": snapshot.continuations.mapValues { $0?.status ?? "" },
-                            "drafts": draftStates.mapValues { "\($0.status):\($0.client ?? "")" },
-                            "usage": usageState,
-                            "refreshStatus": snapshot.requirementRefresh.status,
-                            "refreshAt": snapshot.requirementRefresh.lastSuccessAt ?? "",
-                            "refreshBrief": snapshot.requirementRefresh.lastResult?.briefLine ?? "",
-                            "feishuAt": snapshot.timestamps?.feishuVerifiedAt ?? "",
-                            "localAt": snapshot.timestamps?.localUpdatedAt ?? "",
-                        ], options: [.sortedKeys])
-                        if stateSignature != self.bridgeSignature || !wasAvailable { self.bridgeSignature = stateSignature; self.render() }
-                    } catch {
-                        self.bridgeAvailable = false; self.activityStatus = nil; self.activityThreads = []; self.activity = [:]
-                        self.notifyStatusChanged(); self.updateFooter()
-                        if allowBridgeRecovery {
-                            self.showNotice("连接返回格式无法识别，可打开原会话。", warning: true)
-                        }
-                        self.render()
-                    }
-                case .failure:
-                    let wasAvailable = self.bridgeAvailable; self.bridgeAvailable = false
-                    self.activityStatus = nil; self.activityThreads = []; self.activity = [:]
-                    self.notifyStatusChanged(); self.updateFooter()
-                    if allowBridgeRecovery {
-                        self.showNotice("进度可查看 · 客户端连接未就绪，可打开原会话继续。", warning: true)
-                    }
-                    if wasAvailable || (allowBridgeRecovery && !self.items.isEmpty) { self.render() }
-                }
+                self?.handleBridgeSnapshotResult(result, allowBridgeRecovery: allowBridgeRecovery)
             }
+        }
+    }
+
+    private func handleBridgeSnapshotResult(_ result: Result<Data, Error>, allowBridgeRecovery: Bool) {
+        self.bridgeLoading = false
+        switch result {
+        case .success(let data):
+            do {
+                let snapshot = try JSONDecoder().decode(BridgeSnapshot.self, from: data)
+                let wasAvailable = self.bridgeAvailable; self.bridgeAvailable = true
+                // The agent's writer connection can recover SQLite's
+                // WAL before the native read-only connection reopens it.
+                if !wasAvailable { self.refresh(includeBridge: false) }
+                if !self.switchingClient, let rawClient = snapshot.activeClient, let parsed = ClientID(rawValue: rawClient) {
+                    self.activeClient = parsed
+                    UserDefaults.standard.set(parsed.rawValue, forKey: "selectedWorkbenchClient")
+                }
+                if let clients = snapshot.clients { self.clientStatuses = clients }
+                if let tokenSummary = snapshot.testToken {
+                    self.testTokenSummary = tokenSummary
+                    self.updateTestTokenUI()
+                }
+                self.activityStatus = snapshot.activity.status
+                self.activityThreads = snapshot.activity.threads
+                self.activity = Dictionary(snapshot.activity.threads.map { ($0.threadId, $0) }, uniquingKeysWith: { first, _ in first })
+                self.receipts = snapshot.continuations
+                let draftStates = snapshot.drafts ?? [:]
+                if self.drafts.mapValues({ $0.status }) != draftStates.mapValues({ $0.status }) {
+                    self.drafts = draftStates
+                    self.refresh(includeBridge: false)
+                }
+                if let incomingSchedules = snapshot.schedules, incomingSchedules != self.iterationSchedules {
+                    self.iterationSchedules = incomingSchedules
+                    if self.showingScheduleView && !self.isEditingScheduleField() { self.render() }
+                }
+                self.tokenUsage = snapshot.usage
+                self.refreshSnapshot = snapshot.requirementRefresh
+                if let ts = snapshot.timestamps { self.timestamps = ts }
+                self.notifyStatusChanged()
+                self.updateFooter()
+                if snapshot.requirementRefresh.status == "running" {
+                    self.showNotice(snapshot.requirementRefresh.message ?? "正在同步飞书需求…")
+                } else if self.latestRefresh != snapshot.requirementRefresh.status && ["succeeded", "failed"].contains(snapshot.requirementRefresh.status) {
+                    self.showNotice(snapshot.requirementRefresh.message ?? "同步已结束", warning: snapshot.requirementRefresh.status == "failed")
+                    if snapshot.requirementRefresh.status == "succeeded" { self.refreshSummaryExpanded = true }
+                    self.refresh(includeBridge: false)
+                }
+                self.latestRefresh = snapshot.requirementRefresh.status
+                // Poll timestamps do not require rebuilding native cards.
+                var usageState: [String: Any] = [:]
+                if let usage = snapshot.usage {
+                    usageState = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(usage))) as? [String: Any] ?? [:]
+                    usageState.removeValue(forKey: "indexedAt")
+                }
+                let activitySignature: [[String: String]] = snapshot.activity.threads.map {
+                    ["id": $0.threadId, "status": $0.status, "client": $0.client ?? "", "title": $0.title ?? ""]
+                }
+                let receiptsSignature: [String: String] = snapshot.continuations.mapValues { $0?.status ?? "" }
+                let draftsSignature: [String: String] = draftStates.mapValues { "\($0.status):\($0.client ?? "")" }
+                let signatureObject: [String: Any] = [
+                    "activeClient": snapshot.activeClient ?? self.activeClient.rawValue,
+                    "activityStatus": snapshot.activity.status,
+                    "activity": activitySignature,
+                    "receipts": receiptsSignature,
+                    "drafts": draftsSignature,
+                    "usage": usageState,
+                    "refreshStatus": snapshot.requirementRefresh.status,
+                    "refreshAt": snapshot.requirementRefresh.lastSuccessAt ?? "",
+                    "refreshBrief": snapshot.requirementRefresh.lastResult?.briefLine ?? "",
+                    "feishuAt": snapshot.timestamps?.feishuVerifiedAt ?? "",
+                    "localAt": snapshot.timestamps?.localUpdatedAt ?? "",
+                ]
+                let stateSignature = try JSONSerialization.data(withJSONObject: signatureObject, options: [.sortedKeys])
+                if stateSignature != self.bridgeSignature || !wasAvailable { self.bridgeSignature = stateSignature; self.render() }
+            } catch {
+                self.bridgeAvailable = false; self.activityStatus = nil; self.activityThreads = []; self.activity = [:]
+                self.notifyStatusChanged(); self.updateFooter()
+                if allowBridgeRecovery {
+                    self.showNotice("连接返回格式无法识别，可打开原会话。", warning: true)
+                }
+                self.render()
+            }
+        case .failure:
+            let wasAvailable = self.bridgeAvailable; self.bridgeAvailable = false
+            self.activityStatus = nil; self.activityThreads = []; self.activity = [:]
+            self.notifyStatusChanged(); self.updateFooter()
+            if allowBridgeRecovery {
+                self.showNotice("进度可查看 · 客户端连接未就绪，可打开原会话继续。", warning: true)
+            }
+            if wasAvailable || (allowBridgeRecovery && !self.items.isEmpty) { self.render() }
         }
     }
 
@@ -2281,7 +2291,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         render()
         let bridge = self.bridge, requestID = UUID().uuidString.lowercased(), workflow = self.workflow
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try bridge.request("continue", fields: ["id": item.id, "requestId": requestID]) }
+            let result = Result<Data, Error> { () -> Data in
+                try bridge.request("continue", fields: ["id": item.id, "requestId": requestID])
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.sending.remove(item.id)
@@ -2318,62 +2330,68 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         preparingDrafts.insert(item.id); showNotice("正在准备 \(targetClient.displayName) 草稿…"); render()
         let bridge = self.bridge, requestID = UUID().uuidString.lowercased(), workspace = configuration.workspace
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result {
+            let result = Result<DraftReceipt, Error> { () -> DraftReceipt in
                 try bridge.ensureRunning(workspace: workspace)
-                return try JSONDecoder().decode(DraftReceipt.self, from: bridge.request("createDraft", fields: ["id": item.id, "requestId": requestID, "client": targetClient.rawValue]))
+                let payload = try bridge.request("createDraft", fields: ["id": item.id, "requestId": requestID, "client": targetClient.rawValue])
+                return try JSONDecoder().decode(DraftReceipt.self, from: payload)
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.preparingDrafts.remove(item.id)
-                switch result {
-                case .success(let receipt):
-                    let draftClient = receipt.client.flatMap(ClientID.init(rawValue:)) ?? targetClient
-                    if let rawURL = receipt.url, let url = URL(string: rawURL) {
-                        let validScheme = (draftClient == .codex && url.scheme == "codex" && url.host == "threads")
-                            || (draftClient == .antigravity && url.scheme == "antigravity")
-                            || (draftClient == .qoder && ["qoder-app", "qoder"].contains(url.scheme ?? ""))
-                        guard validScheme else {
-                            self.showNotice("客户端草稿入口无法识别，请刷新后重试。", warning: true); self.render(); return
-                        }
-                    }
-                    if let prompt = receipt.prompt, (receipt.status == "prepared" || !draftClient.supportsDeepLinkThread) {
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(prompt, forType: .string)
-                    }
-                    let shouldAutoCompose = !draftClient.supportsDeepLinkThread && receipt.status == "prepared"
-                    let hasAccessibility = AXIsProcessTrusted()
-                    if shouldAutoCompose && !hasAccessibility && !UserDefaults.standard.bool(forKey: "dismissedAutoComposeGuide") {
-                        self.promptAutoComposeGuidance(for: draftClient)
-                    }
-                    guard self.openClientApp(draftClient, urlOverride: receipt.url, closePopover: true) else {
-                        self.showNotice("无法打开 \(draftClient.displayName)；指令已复制，请打开后粘贴。", warning: true); self.render(); return
-                    }
-                    if shouldAutoCompose && AXIsProcessTrusted() {
-                        self.scheduleAutoNewChatAndPaste(for: draftClient)
-                    }
-                    self.drafts[item.id] = receipt
-                    if draftClient == .codex {
-                        self.showNotice(receipt.message ?? "草稿已打开，请选择项目后手动发送。")
-                    } else if shouldAutoCompose && AXIsProcessTrusted() {
-                        self.showNotice("已在 \(draftClient.displayName) 新建会话并预填指令；确认后回车发送即可自动绑定。")
-                    } else if receipt.status == "prepared" {
-                        self.showNotice("已复制指令并切到 \(draftClient.displayName)：按 ⌘N 新建会话 → ⌘V 粘贴发送，随后自动绑定。")
-                    } else {
-                        self.showNotice("已切到 \(draftClient.displayName) 并重新复制指令；若尚未新建，请按 ⌘N 新建后 ⌘V 粘贴发送。")
-                    }
-                    if let originalRequest = receipt.requestId {
-                        DispatchQueue.global(qos: .utility).async { _ = try? bridge.request("draftOpened", fields: ["id": item.id, "requestId": originalRequest]) }
-                    }
-                case .failure(let error): self.showNotice(error.localizedDescription, warning: true)
-                }
-                self.render(); self.refresh(includeBridge: true)
+                self?.handleCreateDraftResult(result, item: item, targetClient: targetClient, bridge: bridge)
             }
         }
+    }
+
+    private func handleCreateDraftResult(_ result: Result<DraftReceipt, Error>, item: Requirement, targetClient: ClientID, bridge: BridgeClient) {
+        self.preparingDrafts.remove(item.id)
+        switch result {
+        case .success(let receipt):
+            let draftClient = receipt.client.flatMap(ClientID.init(rawValue:)) ?? targetClient
+            if let rawURL = receipt.url, let url = URL(string: rawURL) {
+                let validScheme = (draftClient == .codex && url.scheme == "codex" && url.host == "threads")
+                    || (draftClient == .antigravity && url.scheme == "antigravity")
+                    || (draftClient == .qoder && ["qoder-app", "qoder"].contains(url.scheme ?? ""))
+                guard validScheme else {
+                    self.showNotice("客户端草稿入口无法识别，请刷新后重试。", warning: true); self.render(); return
+                }
+            }
+            if let prompt = receipt.prompt, (receipt.status == "prepared" || !draftClient.supportsDeepLinkThread) {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(prompt, forType: .string)
+            }
+            let shouldAutoCompose = !draftClient.supportsDeepLinkThread && receipt.status == "prepared"
+            let hasAccessibility = AXIsProcessTrusted()
+            if shouldAutoCompose && !hasAccessibility && !UserDefaults.standard.bool(forKey: "dismissedAutoComposeGuide") {
+                self.promptAutoComposeGuidance(for: draftClient)
+            }
+            guard self.openClientApp(draftClient, urlOverride: receipt.url, closePopover: true) else {
+                self.showNotice("无法打开 \(draftClient.displayName)；指令已复制，请打开后粘贴。", warning: true); self.render(); return
+            }
+            if shouldAutoCompose && AXIsProcessTrusted() {
+                self.scheduleAutoNewChatAndPaste(for: draftClient)
+            }
+            self.drafts[item.id] = receipt
+            if draftClient == .codex {
+                self.showNotice(receipt.message ?? "草稿已打开，请选择项目后手动发送。")
+            } else if shouldAutoCompose && AXIsProcessTrusted() {
+                self.showNotice("已在 \(draftClient.displayName) 新建会话并预填指令；确认后回车发送即可自动绑定。")
+            } else if receipt.status == "prepared" {
+                self.showNotice("已复制指令并切到 \(draftClient.displayName)：按 ⌘N 新建会话 → ⌘V 粘贴发送，随后自动绑定。")
+            } else {
+                self.showNotice("已切到 \(draftClient.displayName) 并重新复制指令；若尚未新建，请按 ⌘N 新建后 ⌘V 粘贴发送。")
+            }
+            if let originalRequest = receipt.requestId {
+                DispatchQueue.global(qos: .utility).async { _ = try? bridge.request("draftOpened", fields: ["id": item.id, "requestId": originalRequest]) }
+            }
+        case .failure(let error): self.showNotice(error.localizedDescription, warning: true)
+        }
+        self.render(); self.refresh(includeBridge: true)
     }
 
     func cancelDraft(_ item: Requirement) {
         let bridge = self.bridge
         DispatchQueue.global(qos: .utility).async {
-            let result = Result { try bridge.request("cancelDraft", fields: ["id": item.id]) }
+            let result = Result<Data, Error> { () -> Data in
+                try bridge.request("cancelDraft", fields: ["id": item.id])
+            }
             DispatchQueue.main.async { [weak self] in
                 switch result {
                 case .success: self?.showNotice("已取消待关联。客户端草稿内容保留，请先处理输入框再创建其他需求。")
@@ -2533,7 +2551,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             showNotice("正在启动本地执行桥（\(activeClient.displayName)）…")
             let bridge = self.bridge, workspace = configuration.workspace
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = Result { try bridge.ensureRunning(workspace: workspace) }
+                let result = Result<Void, Error> { () -> Void in
+                    try bridge.ensureRunning(workspace: workspace)
+                }
                 DispatchQueue.main.async { [weak self] in
                     switch result {
                     case .success:
