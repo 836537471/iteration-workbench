@@ -16,6 +16,7 @@ OWNER="${OWNER:-}"
 DEPARTMENT="${DEPARTMENT:-SOM}"
 FEISHU_FOLDER="${FEISHU_FOLDER:-}"
 SKIP_LAUNCH="${SKIP_LAUNCH:-0}"
+SKIP_LARK_CLI="${SKIP_LARK_CLI:-0}"
 NON_INTERACTIVE="${NON_INTERACTIVE:-0}"
 
 print_step() { print -P "\n%F{cyan}==> $1%f"; }
@@ -31,7 +32,7 @@ print -P "%F{magenta}  迭代工作台（Iteration Workbench）· Qoder 一键�
 print -P "%F{magenta}============================================================%f"
 
 # 1. 环境前置检查
-print_step "1/6 检查本机运行环境"
+print_step "1/7 检查本机运行环境"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   print_err "当前脚本仅支持 macOS（原生菜单栏应用需要 macOS 14.0+）。"
@@ -78,13 +79,13 @@ else
 fi
 
 if command -v lark-cli >/dev/null 2>&1; then
-  print_ok "已检测到 lark-cli（支持一键生成/更新飞书发版文档）"
+  print_ok "已检测到 lark-cli（支持飞书文档与发版文档读写）"
 else
-  print_warn "未检测到 lark-cli（可选；如需「智能识别本迭代」自动生成飞书发版文档，请安装并执行 lark-cli auth login）"
+  print_warn "未检测到 lark-cli，后续步骤将自动尝试安装 @larksuite/cli 与 lark-doc / lark-shared 技能"
 fi
 
 # 2. 确认代码目录与个人配置（支持 curl | zsh 从 /dev/tty 交互）
-print_step "2/6 确认本地目录与个人配置"
+print_step "2/7 确认本地目录与个人配置"
 
 git_user_name="$(git config --global user.name 2>/dev/null || true)"
 default_owner="${OWNER:-${git_user_name:-}}"
@@ -116,7 +117,7 @@ fi
 print_ok "配置确认：姓名=$OWNER | 部门=$DEPARTMENT | 客户端=qoder | 目录=$TARGET_DIR"
 
 # 3. 克隆或更新仓库
-print_step "3/6 拉取 / 更新迭代工作台代码"
+print_step "3/7 拉取 / 更新迭代工作台代码"
 mkdir -p "$WORKSPACE_ROOT"
 
 if [[ -d "$TARGET_DIR/.git" ]]; then
@@ -136,7 +137,7 @@ fi
 print_ok "代码已就绪：$TARGET_DIR"
 
 # 4. 安装依赖并写入本机个人配置
-print_step "4/6 安装依赖并初始化 Qoder 配置"
+print_step "4/7 安装依赖并初始化 Qoder 配置"
 cd "$TARGET_DIR"
 if [[ -f "package-lock.json" ]]; then
   npm ci --no-audit --no-fund
@@ -157,12 +158,48 @@ if [[ -n "$FEISHU_FOLDER" ]]; then
 fi
 "$NODE_BIN" "${setup_args[@]}"
 
-# 5. 编译安装原生菜单栏应用
-print_step "5/6 编译安装 macOS 原生菜单栏应用"
+# 5. 安装飞书官方 CLI 与 Qoder 飞书技能（lark-doc / lark-shared）
+print_step "5/7 检查并安装 lark-cli 与 Qoder 飞书技能"
+if [[ "$SKIP_LARK_CLI" == "1" ]]; then
+  print_warn "已设置 SKIP_LARK_CLI=1，跳过飞书 CLI 与技能安装。"
+else
+  if ! command -v lark-cli >/dev/null 2>&1; then
+    print_ok "正在安装 @larksuite/cli..."
+    if npm install -g @larksuite/cli --no-audit --no-fund; then
+      print_ok "已安装 lark-cli"
+    else
+      print_warn "自动安装 @larksuite/cli 未成功（可能是全局 npm 权限或网络原因），稍后可手动执行：npm install -g @larksuite/cli"
+    fi
+  else
+    print_ok "lark-cli 已安装，跳过"
+  fi
+
+  mkdir -p "$HOME/.qoder/skills"
+  if [[ ! -d "$HOME/.agents/skills/lark-doc" || ! -d "$HOME/.agents/skills/lark-shared" ]]; then
+    print_ok "正在安装飞书官方 Agent 技能（lark-doc / lark-shared）..."
+    if npx --yes skills add larksuite/cli -y -g; then
+      print_ok "飞书官方 Agent 技能已拉取"
+    else
+      print_warn "自动拉取飞书技能未成功，稍后可手动执行：npx skills add larksuite/cli -y -g"
+    fi
+  fi
+
+  for lark_skill in lark-doc lark-shared; do
+    if [[ -d "$HOME/.agents/skills/$lark_skill" ]]; then
+      if [[ ! -e "$HOME/.qoder/skills/$lark_skill" ]]; then
+        ln -sfn "$HOME/.agents/skills/$lark_skill" "$HOME/.qoder/skills/$lark_skill"
+      fi
+      print_ok "Qoder 飞书技能已就绪：~/.qoder/skills/$lark_skill"
+    fi
+  done
+fi
+
+# 6. 编译安装原生菜单栏应用
+print_step "6/7 编译安装 macOS 原生菜单栏应用"
 zsh scripts/build-menubar.sh "$INSTALL_APP"
 
-# 6. 重启并拉起后台执行桥与菜单栏应用
-print_step "6/6 启动后台执行桥与迭代工作台"
+# 7. 重启并拉起后台执行桥与菜单栏应用
+print_step "7/7 启动后台执行桥与迭代工作台"
 if [[ "$SKIP_LAUNCH" == "1" ]]; then
   print_warn "已设置 SKIP_LAUNCH=1，跳过拉起进程。"
 else
@@ -170,10 +207,16 @@ else
   pkill -f "menubar-agent.mjs" 2>/dev/null || true
   pkill -f "迭代工作台.app/Contents/MacOS/IterationWorkbench" 2>/dev/null || true
   sleep 0.5
-  nohup zsh "$TARGET_DIR/scripts/start-menubar-agent.sh" >/dev/null 2>&1 </dev/null &
+  mkdir -p "$TARGET_DIR/.local/menu-bar"
+  nohup zsh "$TARGET_DIR/scripts/start-menubar-agent.sh" >"$TARGET_DIR/.local/menu-bar/agent.log" 2>&1 </dev/null &
   sleep 1
   open -a "$INSTALL_APP"
   print_ok "已启动：$INSTALL_APP"
+fi
+
+lark_auth_hint="执行一次登录授权：lark-cli auth login --recommend"
+if command -v lark-cli >/dev/null 2>&1 && lark-cli auth status 2>/dev/null | grep -q '"tokenStatus": "valid"'; then
+  lark_auth_hint="当前已完成飞书用户态登录（可用）"
 fi
 
 print -P "\n%F{green}============================================================%f"
@@ -181,14 +224,14 @@ print -P "%F{green}  安装完成！请查看 macOS 顶部菜单栏中的「迭�
 print -P "%F{green}============================================================%f"
 cat <<EOF
 
-后续两项可选小配置（按需开启）：
+后续两项小配置（按需开启）：
   1) 自动在 Qoder ⌘N 新建会话并 ⌘V 预填指令：
      系统设置 -> 隐私与安全性 -> 辅助功能 -> 点击「+」添加：
        $INSTALL_APP
      （如之前已添加过旧版本，先点「-」移除再重新添加，然后重启工作台即可生效）
 
-  2) 「发版总览」一键生成 / 原地更新飞书发版文档：
-     确保已安装 lark-cli 并完成用户态登录：lark-cli auth login
+  2) 飞书文档读写与「发版总览」一键生成 / 原地更新飞书发版文档：
+     $lark_auth_hint
 
 常用更新方式：后续随时重新执行同一条 curl 命令即可一键拉取最新版并重编。
 EOF
