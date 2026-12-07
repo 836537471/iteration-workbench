@@ -38,7 +38,14 @@ import {writeFileSync} from 'node:fs';
 import {STEPS} from './lib/workflow.mjs';
 writeFileSync(process.argv[2],JSON.stringify(STEPS));
 JS
+sdk_ver="$(xcrun --show-sdk-version 2>/dev/null || echo 14.0)"
+sdk_major="${sdk_ver%%.*}"
+swift_extra_flags=()
+if [[ "$sdk_major" == <-> ]] && (( sdk_major >= 26 )); then
+  swift_extra_flags+=(-DHAS_MACOS26_GLASS)
+fi
 MACOSX_DEPLOYMENT_TARGET=14.0 xcrun swiftc -O -swift-version 5 -parse-as-library \
+  "${swift_extra_flags[@]}" \
   -module-cache-path "$build_dir/module-cache" -framework Cocoa -framework ApplicationServices -framework Security -lsqlite3 \
   native/MenuBar/Model.swift native/MenuBar/BridgeClient.swift native/MenuBar/Appearance.swift native/MenuBar/App.swift \
   -o "$bundle_dir/Contents/MacOS/IterationWorkbench"

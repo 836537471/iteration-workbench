@@ -34,6 +34,7 @@ final class PanelRootView: NSView {
         content.widthAnchor.constraint(equalToConstant: PanelStyle.width - 32).isActive = true
         let light = ColorLightView(fillsBase: true); addSubview(light); pin(light, inside: self)
         let host = NSView()
+        #if HAS_MACOS26_GLASS
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular; glass.cornerRadius = 24
@@ -45,6 +46,12 @@ final class PanelRootView: NSView {
             addSubview(glass); pin(glass, inside: self)
             glass.addSubview(host); pin(host, inside: glass)
         }
+        #else
+        let glass = NSVisualEffectView()
+        glass.material = .popover; glass.blendingMode = .behindWindow; glass.state = .active
+        addSubview(glass); pin(glass, inside: self)
+        glass.addSubview(host); pin(host, inside: glass)
+        #endif
         // These color lights are vector fills, with no images, animation, or
         // separate blur passes. They remain visible through the glass content.
         let tint = ColorLightView(); host.addSubview(tint); pin(tint, inside: host)
