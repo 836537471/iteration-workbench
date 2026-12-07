@@ -36,7 +36,26 @@
 | Qoder 桌面端 | 已安装 `/Applications/Qoder.app` | 打开 Qoder 即可 |
 | `lark-cli`（可选） | 如需「智能识别本迭代」自动生成/更新飞书发版文档 | `lark-cli --version` |
 
-### 1. 拉取仓库并安装依赖
+### 一键安装 / 升级脚本（推荐，一行命令搞定）
+
+在 macOS 终端直接执行以下一行命令，会自动检测 Node/Swift/Qoder 环境、拉取代码、引导填写姓名（默认客户端锁定为 **Qoder**）、编译安装 `~/Applications/迭代工作台.app` 并自动启动：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | zsh
+```
+
+> - 支持**重复执行同一条命令一键更新升级**（自动 `git pull` + 重编 + 重启，保留你的 `.local/` 数据和配置）。
+> - 如需免交互静默安装，可前置环境变量：
+>   ```bash
+>   NON_INTERACTIVE=1 OWNER="张三" DEPARTMENT="SOM" WORKSPACE_ROOT="$HOME/workspace" \
+>     curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | zsh
+>   ```
+
+---
+
+### 手动分步安装（如需自定义步骤）
+
+#### 1. 拉取仓库并安装依赖
 
 建议将本仓库克隆到你存放各业务服务代码的同一根目录（例如 `~/workspace`），工作台会自动将该父目录识别为默认代码根目录：
 
