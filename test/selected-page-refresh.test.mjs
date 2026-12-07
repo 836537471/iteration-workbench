@@ -35,6 +35,17 @@ test('multiple real iterations retain an existing matching assignment but never 
  assert.throws(()=>parseSelectedProjectSnapshot(snapshot,dom,[missing]),/#7168740165.*未识别到 SOM 规划迭代.*ERP-20261221/);
  const result=parseSelectedProjectSnapshot(snapshot,dom,[multiple],new Date().toISOString(),[{id:'7168740165',version:'20261123'}]);
  assert.equal(result.items[0].version,'20261123');
+ // When mixed with valid requirements, ambiguous multi-iteration rows are skipped with warning instead of blocking valid imports
+ const mixedDom={...dom,candidateLinks:[row('7195094458'),row('7195851293')]};
+ const mixedResult=parseSelectedProjectSnapshot(snapshot,mixedDom,[
+  {...detail('7195094458'),version:undefined,versions:['20261228','20261225']},
+  detail('7195851293','20261221'),
+ ]);
+ assert.equal(mixedResult.items.length,1);
+ assert.equal(mixedResult.items[0].id,'7195851293');
+ assert.equal(mixedResult.items[0].version,'20261221');
+ assert.equal(mixedResult.skippedItems.length,1);
+ assert.equal(mixedResult.skippedItems[0].id,'7195094458');
 });
 
 test('default Chrome refresh reads the current page without reloading, opening a list, or editing any filters',async()=>{
