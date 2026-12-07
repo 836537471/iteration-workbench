@@ -204,6 +204,7 @@ struct Requirement: Codable {
     let title: String
     let members: [GroupedRequirement]?
     let version: String
+    let versions: [String]?
     let category: String?
     let priority: String?
     let statusLabel: String?
@@ -230,6 +231,7 @@ struct Requirement: Codable {
         title = try fields.decode(String.self, forKey: .title)
         members = try fields.decodeIfPresent([GroupedRequirement].self, forKey: .members)
         version = try fields.decode(String.self, forKey: .version)
+        versions = try fields.decodeIfPresent([String].self, forKey: .versions)
         category = try fields.decodeIfPresent(String.self, forKey: .category)
         priority = try fields.decodeIfPresent(String.self, forKey: .priority)
         statusLabel = try fields.decodeIfPresent(String.self, forKey: .statusLabel)
@@ -251,6 +253,19 @@ struct Requirement: Codable {
         releaseMeta = try fields.decodeIfPresent(ReleaseMeta.self, forKey: .releaseMeta)
     }
 
+    var allVersions: [String] {
+        var set = Set<String>()
+        for v in versions ?? [] where !v.isEmpty { set.insert(v) }
+        if !version.isEmpty { set.insert(version) }
+        return set.sorted()
+    }
+    func belongsToIteration(_ target: String) -> Bool {
+        target == "all" || allVersions.contains(target)
+    }
+    var iterationDisplayLabel: String {
+        let list = allVersions
+        return list.isEmpty ? "SOM-\(version)" : list.map { "SOM-\($0)" }.joined(separator: " / ")
+    }
     var inIteration: Bool { iterationMembership?.status != "out_of_scope" || iterationMembership?.version != version }
     var boundClient: ClientID? {
         if let raw = threadClient, let parsed = ClientID(rawValue: raw) { return parsed }
@@ -622,7 +637,7 @@ struct IterationSelection {
     private var known = Set<String>()
     init(version: String? = nil) { self.version = version }
     mutating func reconcile(_ items: [Requirement]) {
-        let available = Set(items.map(\.version))
+        let available = Set(items.flatMap(\.allVersions))
         let latest = available.sorted().last
         if version != "all" {
             if version == nil || !available.contains(version!) { version = latest }
@@ -630,7 +645,7 @@ struct IterationSelection {
         }
         known = available
     }
-    func includes(_ item: Requirement) -> Bool { version == "all" || item.version == version }
+    func includes(_ item: Requirement) -> Bool { version == "all" || item.belongsToIteration(version ?? "") }
 }
 
 struct ActivityThread: Codable {

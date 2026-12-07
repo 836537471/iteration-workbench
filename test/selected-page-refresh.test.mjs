@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChromeRequirementReader, parseSelectedProjectSnapshot, PROJECT_URL } from '../lib/chrome-requirements.mjs';
+import { listIterations, matchesIteration } from '../lib/iterations.mjs';
 import { RequirementRefresh } from '../lib/requirement-refresh.mjs';
 import { SCOPE } from '../lib/workflow.mjs';
 import { Store } from '../lib/store.mjs';
@@ -28,22 +29,35 @@ test('the user-selected view accepts planning-version and status filters and ver
  assert.throws(()=>parseSelectedProjectSnapshot(snapshot,{...dom,candidateLinks:[]},[]),/没有读到/);
 });
 
-test('multiple real iterations retain an existing matching assignment but never guess a new requirement assignment',()=>{
- const multiple={...detail('7168740165'),versions:['20261123','20261209']};
- assert.throws(()=>parseSelectedProjectSnapshot(snapshot,dom,[multiple]),/#7168740165.*多个 SOM 迭代/);
+test('multiple real iterations are preserved on one requirement so it displays in every linked iteration while sharing one conversation',()=>{
+ const multiple={...detail('7168740165'),version:undefined,versions:['20261228','20261123']};
+ const parsed=parseSelectedProjectSnapshot(snapshot,dom,[multiple]);
+ assert.equal(parsed.items.length,1);
+ assert.equal(parsed.items[0].version,'20261228');
+ assert.deepEqual(parsed.items[0].versions,['20261123','20261228']);
+ assert.deepEqual(parsed.scope.versions,['20261123','20261228']);
+ assert.equal(matchesIteration(parsed.items[0],'20261123'),true);
+ assert.equal(matchesIteration(parsed.items[0],'20261228'),true);
+ const summary=listIterations(parsed.items);
+ assert.deepEqual(summary.map(x=>x.version),['20261228','20261123']);
+ assert.equal(summary[0].requirements,1);
+ assert.equal(summary[1].requirements,1);
+
+ // Retaining existing primary version & single threadId when already known
+ const knownRes=parseSelectedProjectSnapshot(snapshot,dom,[multiple],new Date().toISOString(),[{id:'7168740165',version:'20261123'}]);
+ assert.equal(knownRes.items[0].version,'20261123');
+ assert.deepEqual(knownRes.items[0].versions,['20261123','20261228']);
+
+ // A requirement with zero SOM iterations still reports clearly or skips when valid peers exist
  const missing={...detail('7168740165'),version:undefined,versions:[],rawIteration:'ERP-20261221'};
  assert.throws(()=>parseSelectedProjectSnapshot(snapshot,dom,[missing]),/#7168740165.*未识别到 SOM 规划迭代.*ERP-20261221/);
- const result=parseSelectedProjectSnapshot(snapshot,dom,[multiple],new Date().toISOString(),[{id:'7168740165',version:'20261123'}]);
- assert.equal(result.items[0].version,'20261123');
- // When mixed with valid requirements, ambiguous multi-iteration rows are skipped with warning instead of blocking valid imports
  const mixedDom={...dom,candidateLinks:[row('7195094458'),row('7195851293')]};
  const mixedResult=parseSelectedProjectSnapshot(snapshot,mixedDom,[
-  {...detail('7195094458'),version:undefined,versions:['20261228','20261225']},
+  {...detail('7195094458'),version:undefined,versions:[],rawIteration:'ERP-20261221'},
   detail('7195851293','20261221'),
  ]);
  assert.equal(mixedResult.items.length,1);
  assert.equal(mixedResult.items[0].id,'7195851293');
- assert.equal(mixedResult.items[0].version,'20261221');
  assert.equal(mixedResult.skippedItems.length,1);
  assert.equal(mixedResult.skippedItems[0].id,'7195094458');
 });

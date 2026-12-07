@@ -301,6 +301,15 @@ struct NativeModelTests {
         check(releaseReq.isProdVerifyDue(workflow, now: fixedNow), "Prod verify due flag triggers when reminder time passed")
         check(releaseReq.hasReleaseConflict && (releaseReq.releasePrepHeadline(workflow)?.contains("store_order_item_query_task") ?? false), "ReleaseAnalysis conflict surfaces on card headline")
 
+        var multiIterInput = releaseInput
+        multiIterInput["version"] = "20261228"
+        multiIterInput["versions"] = ["20261225", "20261228"]
+        let multiIterReq = try JSONDecoder().decode(Requirement.self, from: JSONSerialization.data(withJSONObject: multiIterInput))
+        check(multiIterReq.allVersions == ["20261225", "20261228"] && multiIterReq.belongsToIteration("20261225") && multiIterReq.belongsToIteration("20261228") && multiIterReq.iterationDisplayLabel == "SOM-20261225 / SOM-20261228", "Multi-iteration requirement appears in every linked iteration while sharing one record")
+        let sel1225 = IterationSelection(version: "20261225")
+        let sel1228 = IterationSelection(version: "20261228")
+        check(sel1225.includes(multiIterReq) && sel1228.includes(multiIterReq), "IterationSelection matches multi-iteration requirements in all linked iterations")
+
         let summaryJSON = "{\"version\":\"20261209\",\"totalRequirements\":3,\"completedCount\":1,\"qaDoneCount\":2,\"prepDoneCount\":1,\"prodVerifyPendingCount\":1,\"stagnantCount\":1,\"services\":[{\"service\":\"erp-mall-read\",\"count\":1,\"items\":[{\"id\":\"7140739011\",\"title\":\"测试\",\"version\":\"20261209\",\"branch\":\"feat/a\",\"complete\":false,\"qaDone\":true,\"prepDone\":true,\"verifyDone\":false,\"needsProdVerify\":true,\"prodVersion\":\"v1\",\"prodReleasedAt\":\"2026-12-03\"}]}],\"sqlItems\":[{\"id\":\"7140739011\",\"title\":\"测试\",\"status\":\"done\",\"note\":\"DMS#1\"}],\"configItems\":[],\"prodVerifyQueue\":[{\"id\":\"7140739011\",\"title\":\"测试\",\"version\":\"20261209\",\"remindAt\":\"2026-12-03 18:00\",\"prodVersion\":\"v1\",\"note\":\"DMS核数\",\"due\":true}],\"releaseDoc\":{\"version\":\"20261209\",\"title\":\"SOM-20261209-发版总览与上线清单\",\"token\":\"docxTest123\",\"url\":\"https://gaor4awyz1u.feishu.cn/docx/docxTest123\",\"folderToken\":\"fld123\",\"folderUrl\":\"https://gaor4awyz1u.feishu.cn/drive/folder/fld123\",\"revisionId\":2,\"updatedAt\":\"2026-12-07T02:45:00Z\",\"status\":\"updated\",\"error\":null},\"costSummary\":{\"totalTokens\":1500000,\"estimatedUSD\":12.5,\"codexActualUSD\":3.2,\"byClient\":{\"codex\":{\"tasks\":1,\"tokens\":500000,\"estimatedUSD\":4.0,\"actualUSD\":3.2},\"antigravity\":{\"tasks\":2,\"tokens\":1000000,\"estimatedUSD\":8.5,\"actualUSD\":0}}},\"copyText\":\"# 发版总览\"}"
         let decodedSummary = try JSONDecoder().decode(ReleaseSummaryPayload.self, from: Data(summaryJSON.utf8))
         check(decodedSummary.services.count == 1 && decodedSummary.costSummary.totalTokens == 1500000 && decodedSummary.prodVerifyQueue.first?.due == true && decodedSummary.releaseDoc?.url == "https://gaor4awyz1u.feishu.cn/docx/docxTest123" && decodedSummary.releaseDoc?.revisionId == 2, "ReleaseSummaryPayload decodes cleanly with releaseDoc")

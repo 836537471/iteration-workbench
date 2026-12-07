@@ -741,8 +741,8 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         document.arrangedSubviews.forEach { document.removeArrangedSubview($0); $0.removeFromSuperview() }
         iterationSelection.reconcile(items)
         if let version = iterationSelection.version { UserDefaults.standard.set(version, forKey: "selectedSOMIteration") }
-        let versions = Set(items.map(\.version)).sorted().reversed()
-        let choices = versions.map { version in ("SOM-\(version) · \(items.filter { $0.version == version && $0.inIteration }.count) 项", version) } + [("全部迭代 · \(items.filter(\.inIteration).count) 项", "all")]
+        let versions = Set(items.flatMap(\.allVersions)).sorted().reversed()
+        let choices = versions.map { version in ("SOM-\(version) · \(items.filter { $0.belongsToIteration(version) && $0.inIteration }.count) 项", version) } + [("全部迭代 · \(items.filter(\.inIteration).count) 项", "all")]
         if iterationPicker.itemTitles != choices.map({ $0.0 }) {
             iterationPicker.removeAllItems()
             for (title, version) in choices {
@@ -773,7 +773,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let detail = selectedID.flatMap { id in items.first { $0.id == id } }
         let inSubView = detail != nil || showingReleaseOverview || showingScheduleView
         headingTitle.stringValue = detail != nil ? "需求详情" : (showingReleaseOverview ? "发版日总览" : (showingScheduleView ? "迭代自动排期" : "迭代工作台"))
-        if let detail { summary.stringValue = "SOM-\(detail.version)  ·  #\(detail.id)" }
+        if let detail { summary.stringValue = "\(detail.iterationDisplayLabel)  ·  #\(detail.id)" }
         else if showingReleaseOverview {
             let verLabel = (iterationSelection.version == nil || iterationSelection.version == "all") ? "全部迭代" : "SOM-\(iterationSelection.version!)"
             summary.stringValue = "\(verLabel) 发版汇总"
@@ -856,7 +856,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 let dot = text("●", size: 9, weight: .bold, color: PanelStyle.blue)
                 dot.setContentHuggingPriority(.required, for: .horizontal)
                 let titleLabel = text(item.title, size: 11, weight: .medium, color: PanelStyle.ink)
-                titleLabel.toolTip = "\(item.title)（SOM-\(item.version)）"
+                titleLabel.toolTip = "\(item.title)（\(item.iterationDisplayLabel)）"
                 var rowViews: [NSView] = [
                     dot,
                     ColorBadge(client.shortLabel, color: clientColor(client), size: 9),
@@ -864,7 +864,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                     spacer(),
                 ]
                 if isOtherIter {
-                    rowViews.append(ColorBadge("SOM-\(item.version)", color: .secondaryLabelColor, size: 9))
+                    rowViews.append(ColorBadge(item.iterationDisplayLabel, color: .secondaryLabelColor, size: 9))
                 }
                 let inspect = ActionButton("详情") { [weak self] in
                     self?.selectedID = item.id
@@ -2575,7 +2575,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
 
     func resolvedScheduleVersion() -> String? {
         if let v = iterationSelection.version, v != "all", !v.isEmpty { return v }
-        return Set(items.filter(\.inIteration).map(\.version)).sorted().last
+        return Set(items.filter(\.inIteration).flatMap(\.allVersions)).sorted().last
     }
 
     func isEditingScheduleField() -> Bool {
