@@ -30,7 +30,9 @@ test('the user-selected view accepts planning-version and status filters and ver
 
 test('multiple real iterations retain an existing matching assignment but never guess a new requirement assignment',()=>{
  const multiple={...detail('7168740165'),versions:['20261123','20261209']};
- assert.throws(()=>parseSelectedProjectSnapshot(snapshot,dom,[multiple]));
+ assert.throws(()=>parseSelectedProjectSnapshot(snapshot,dom,[multiple]),/#7168740165.*多个 SOM 迭代/);
+ const missing={...detail('7168740165'),version:undefined,versions:[],rawIteration:'ERP-20261221'};
+ assert.throws(()=>parseSelectedProjectSnapshot(snapshot,dom,[missing]),/#7168740165.*未识别到 SOM 规划迭代.*ERP-20261221/);
  const result=parseSelectedProjectSnapshot(snapshot,dom,[multiple],new Date().toISOString(),[{id:'7168740165',version:'20261123'}]);
  assert.equal(result.items[0].version,'20261123');
 });
