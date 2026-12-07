@@ -106,3 +106,59 @@ test('selected-page imports preserve completed history and never remove work hid
   assert.equal(JSON.stringify(store.get(outside.id)),prior);
  } finally {store.close();}
 });
+
+test('colleague profile with empty ownerId imports refreshed requirements and schedules cleanly', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const script = `
+    import assert from 'node:assert/strict';
+    import { Store } from './lib/store.mjs';
+    import { SCOPE } from './lib/workflow.mjs';
+    import { RequirementRefresh } from './lib/requirement-refresh.mjs';
+    import { buildIterationSchedulePlan } from './lib/iteration-scheduler.mjs';
+
+    assert.equal(SCOPE.ownerId, '');
+    const store = new Store(':memory:');
+    try {
+      const recordedAt = new Date().toISOString();
+      const refresh = new RequirementRefresh(store, {
+        async read() {
+          return {
+            items: [{
+              id: '7195851293',
+              title: '同事的需求',
+              version: '20261221',
+              versions: ['20261221'],
+              department: 'SOM',
+              ownerId: '7599999999999999999',
+              source: {
+                url: 'https://project.feishu.cn/xlb/story/detail/7195851293',
+                recordedAt,
+                selectionMode: 'current_page',
+                method: '按用户在 Chrome 手动选好的当前需求列表读取',
+              },
+            }],
+            skippedItems: [],
+            recordedAt,
+            coverage: 'visible_list',
+            completeVersions: [],
+            scope: { versions: ['20261221'], ownerId: '7599999999999999999', department: 'SOM', selectionMode: 'current_page' },
+            discovery: { status: 'user_selected', added: [], message: '' },
+          };
+        },
+        async close() {},
+      });
+      await refresh.run();
+      assert.equal(refresh.state.status, 'succeeded', JSON.stringify(refresh.state));
+      assert.equal(store.list().length, 1);
+      const plan = buildIterationSchedulePlan({ version: '20261221', items: store.list(), startDate: '2026-12-08', endDate: '2026-12-21' });
+      assert.equal(plan.stories.length, 1);
+    } finally {
+      store.close();
+    }
+  `;
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, WORKBENCH_PROFILE_PATH: '/nonexistent/profile.json', WORKBENCH_OWNER: 'wyb', WORKBENCH_OWNER_ID: '', WORKBENCH_DEPARTMENT: 'SOM' },
+    stdio: 'pipe',
+  });
+});
