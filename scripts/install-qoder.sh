@@ -4,9 +4,8 @@ set -euo pipefail
 # 迭代工作台（Iteration Workbench）— Qoder 同事一键拉取 / 初始化 / 编译启动脚本
 # 用法 1（远程一行直跑，支持重复运行一键升级）：
 #   curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | zsh
-# 用法 2（传入个人参数免交互）：
-#   OWNER="张三" DEPARTMENT="SOM" WORKSPACE_ROOT="$HOME/workspace" \
-#     curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | zsh
+# 用法 2（传入个人参数免交互，注意环境变量必须放在管道右侧 zsh 前）：
+#   curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | NON_INTERACTIVE=1 OWNER="张三" DEPARTMENT="SOM" WORKSPACE_ROOT="$HOME/workspace" zsh
 
 REPO_URL="${WORKBENCH_REPO_URL:-https://github.com/836537471/iteration-workbench.git}"
 BRANCH="${WORKBENCH_BRANCH:-main}"

@@ -45,10 +45,9 @@ curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/
 ```
 
 > - 支持**重复执行同一条命令一键更新升级**（自动 `git pull` + 重编 + 重启，保留你的 `.local/` 数据和配置）。
-> - 如需免交互静默安装，可前置环境变量：
+> - 如需免交互静默安装，请将环境变量放在管道右侧 `zsh` 前：
 >   ```bash
->   NON_INTERACTIVE=1 OWNER="张三" DEPARTMENT="SOM" WORKSPACE_ROOT="$HOME/workspace" \
->     curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | zsh
+>   curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | NON_INTERACTIVE=1 OWNER="张三" DEPARTMENT="SOM" WORKSPACE_ROOT="$HOME/workspace" zsh
 >   ```
 
 ---
