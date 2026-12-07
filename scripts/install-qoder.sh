@@ -17,6 +17,7 @@ DEPARTMENT="${DEPARTMENT:-SOM}"
 FEISHU_FOLDER="${FEISHU_FOLDER:-}"
 SKIP_LAUNCH="${SKIP_LAUNCH:-0}"
 SKIP_LARK_CLI="${SKIP_LARK_CLI:-0}"
+SKIP_OCR="${SKIP_OCR:-0}"
 NON_INTERACTIVE="${NON_INTERACTIVE:-0}"
 
 print_step() { print -P "\n%F{cyan}==> $1%f"; }
@@ -82,6 +83,12 @@ if command -v lark-cli >/dev/null 2>&1; then
   print_ok "已检测到 lark-cli（支持飞书文档与发版文档读写）"
 else
   print_warn "未检测到 lark-cli，后续步骤将自动尝试安装 @larksuite/cli 与 lark-doc / lark-shared 技能"
+fi
+
+if command -v ocr >/dev/null 2>&1; then
+  print_ok "已检测到 ocr（支持第 7 步 Qoder × OCR 委托代码审查）"
+else
+  print_warn "未检测到 ocr，后续步骤将自动尝试安装 @alibaba-group/open-code-review 与 Qoder 委托审查技能"
 fi
 
 # 2. 确认代码目录与个人配置（支持 curl | zsh 从 /dev/tty 交互）
@@ -158,8 +165,8 @@ if [[ -n "$FEISHU_FOLDER" ]]; then
 fi
 "$NODE_BIN" "${setup_args[@]}"
 
-# 5. 安装飞书官方 CLI 与 Qoder 飞书技能（lark-doc / lark-shared）
-print_step "5/7 检查并安装 lark-cli 与 Qoder 飞书技能"
+# 5. 安装飞书官方 CLI、OCR 审查 CLI 与 Qoder 配套技能
+print_step "5/7 检查并安装 lark-cli、ocr 与 Qoder 配套技能"
 if [[ "$SKIP_LARK_CLI" == "1" ]]; then
   print_warn "已设置 SKIP_LARK_CLI=1，跳过飞书 CLI 与技能安装。"
 else
@@ -192,6 +199,36 @@ else
       print_ok "Qoder 飞书技能已就绪：~/.qoder/skills/$lark_skill"
     fi
   done
+fi
+
+if [[ "$SKIP_OCR" == "1" ]]; then
+  print_warn "已设置 SKIP_OCR=1，跳过 open-code-review (ocr) 与委托审查技能安装。"
+else
+  if ! command -v ocr >/dev/null 2>&1; then
+    print_ok "正在安装 @alibaba-group/open-code-review (ocr)..."
+    if npm install -g @alibaba-group/open-code-review --no-audit --no-fund; then
+      print_ok "已安装 ocr CLI"
+    else
+      print_warn "自动安装 @alibaba-group/open-code-review 未成功，稍后可手动执行：npm install -g @alibaba-group/open-code-review"
+    fi
+  else
+    print_ok "ocr CLI 已安装，跳过"
+  fi
+
+  mkdir -p "$HOME/.qoder/skills/open-code-review-delegate"
+  if [[ ! -f "$HOME/.qoder/skills/open-code-review-delegate/SKILL.md" ]]; then
+    print_ok "正在同步 Qoder 委托审查技能（open-code-review-delegate）..."
+    if [[ -f "$WORKSPACE_ROOT/open-code-review/skills/open-code-review-delegate/SKILL.md" ]]; then
+      cp "$WORKSPACE_ROOT/open-code-review/skills/open-code-review-delegate/SKILL.md" "$HOME/.qoder/skills/open-code-review-delegate/SKILL.md"
+      print_ok "已从本地仓库同步：~/.qoder/skills/open-code-review-delegate"
+    elif curl -fsSL "https://raw.githubusercontent.com/alibaba/open-code-review/main/skills/open-code-review-delegate/SKILL.md" -o "$HOME/.qoder/skills/open-code-review-delegate/SKILL.md"; then
+      print_ok "已下载 Qoder 委托审查技能：~/.qoder/skills/open-code-review-delegate"
+    else
+      print_warn "拉取 open-code-review-delegate 技能失败，稍后可手动执行：npx skills add alibaba/open-code-review"
+    fi
+  else
+    print_ok "Qoder 委托审查技能已就绪：~/.qoder/skills/open-code-review-delegate"
+  fi
 fi
 
 # 6. 编译安装原生菜单栏应用

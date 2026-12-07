@@ -436,7 +436,7 @@ private let defaultNextActions: [String: String] = [
     "designFormat": "将已确认定稿交给 Qoder 使用 xlb-design-doc 整理原飞书设计文档。",
     "branch": "核对涉及仓库，准备需求分支与工作目录。",
     "implement": "完成代码实现、本地验证与必要的测试环境 SQL。",
-    "review": "在 Qoder 完成一次对照需求的代码审查并记录采纳依据。",
+    "review": "先运行 wb review 生成 OCR 确定性文件与规则包，再由 Qoder（GLM-5.4）审查一次并记录采纳依据。",
     "deploy": "合并迭代分支并核对测试环境部署版本与健康状态。",
     "curl": "使用有效测试 Token 完成 curl 接口验证并留档。",
     "ready": "重读本需求当前迭代前端节点；前端已完成时核对测试入口与本人已发布冒烟用例。",
@@ -1006,6 +1006,40 @@ struct ReleaseDocInfo: Codable {
     let status: String?
     let error: String?
 }
+struct ReleaseMonitorRuleInfo: Codable {
+    let ruleId: String
+    let kind: String?
+    let kindLabel: String?
+    let title: String?
+    let version: Int?
+    let enabled: Bool?
+    let interval: String?
+    let sources: [String]?
+    let action: String?
+}
+struct ReleaseMonitorDataItem: Codable {
+    let id: String
+    let title: String
+    let note: String?
+    let tables: [String]?
+}
+struct ReleaseMonitorInfo: Codable {
+    let version: String?
+    let status: String?
+    let enabled: Bool?
+    let chatId: String?
+    let chatName: String?
+    let botId: String?
+    let botName: String?
+    let botAppId: String?
+    let services: [String]?
+    let rules: [ReleaseMonitorRuleInfo]?
+    let dataVerifyCount: Int?
+    let dataVerifyItems: [ReleaseMonitorDataItem]?
+    let monitorUrl: String?
+    let updatedAt: String?
+    let error: String?
+}
 struct ReleaseSummaryPayload: Codable {
     let version: String
     let totalRequirements: Int
@@ -1020,6 +1054,7 @@ struct ReleaseSummaryPayload: Codable {
     let prodVerifyQueue: [ReleaseSummaryVerifyItem]
     let conflicts: [String]?
     let releaseDoc: ReleaseDocInfo?
+    let releaseMonitor: ReleaseMonitorInfo?
     let costSummary: ReleaseSummaryCost
     let copyText: String
 }
@@ -1274,10 +1309,67 @@ struct ScheduleLaunchReceipt: Codable {
     let record: IterationScheduleRecord
 }
 
+struct OcrRuntimeStatus: Codable, Equatable {
+    let installed: Bool
+    let ocrPath: String?
+    let qoderCliInstalled: Bool?
+    let qoderSkillInstalled: Bool?
+    let readyForQoderDelegate: Bool?
+}
+
+struct OcrReviewFileEntry: Codable, Equatable {
+    let path: String
+    let status: String?
+    let insertions: Int?
+    let deletions: Int?
+}
+
+struct OcrReviewRepoReport: Codable, Equatable {
+    let repo: String
+    let path: String
+    let branch: String?
+    let mode: String
+    let from: String?
+    let to: String?
+    let mergeBase: String?
+    let totalFiles: Int
+    let reviewableCount: Int
+    let excludedCount: Int
+    let totalInsertions: Int
+    let totalDeletions: Int
+    let reviewableFiles: [OcrReviewFileEntry]?
+    let uncommittedNote: String?
+    let error: String?
+}
+
+struct OcrReviewPacket: Codable, Equatable {
+    let requirementId: String
+    let title: String
+    let version: String
+    let engine: String
+    let model: String
+    let generatedAt: String
+    let qoderSkillInstalled: Bool?
+    let qoderCliInstalled: Bool?
+    let totalReviewable: Int
+    let totalExcluded: Int
+    let totalInsertions: Int
+    let totalDeletions: Int
+    let rulePatterns: [String]
+    let primaryRepoPath: String
+    let packetPath: String
+    let promptPath: String
+    let qoderCommand: String
+    let prompt: String
+    let repos: [OcrReviewRepoReport]
+    let summary: String
+}
+
 struct BridgeSnapshot: Codable {
     let activeClient: String?
     let clients: [ClientStatus]?
     let testToken: TestTokenSummary?
+    let ocr: OcrRuntimeStatus?
     let activity: ActivitySnapshot
     let requirementRefresh: RefreshSnapshot
     let continuations: [String: ContinueReceipt?]

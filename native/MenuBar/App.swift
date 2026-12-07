@@ -10,6 +10,12 @@ enum BlockerFilter: Equatable {
     case kind(BlockerKind)
 }
 
+enum RightPaneMode: Int {
+    case releaseOverview = 0
+    case detail = 1
+    case schedule = 2
+}
+
 final class ActionButton: NSButton {
     var handler: (() -> Void)?
     private var accentColor: NSColor?
@@ -261,8 +267,20 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     var preflighting = Set<String>()
     var preflightErrors: [String: String] = [:]
     var expandedPreflightDirty = Set<String>()
-    var showingReleaseOverview = false
-    var showingScheduleView = false
+    var ocrStatus: OcrRuntimeStatus?
+    var reviewPackets: [String: OcrReviewPacket] = [:]
+    var preparingReview = Set<String>()
+    var reviewErrors: [String: String] = [:]
+    var rightMode: RightPaneMode = .releaseOverview
+    var loadedReleaseVersion: String?
+    var showingReleaseOverview: Bool {
+        get { rightMode == .releaseOverview }
+        set { if newValue { rightMode = .releaseOverview } }
+    }
+    var showingScheduleView: Bool {
+        get { rightMode == .schedule }
+        set { if newValue { rightMode = .schedule } }
+    }
     var releaseSummary: ReleaseSummaryPayload?
     var loadingReleaseSummary = false
     var iterationSchedules: [String: IterationScheduleRecord] = [:]
@@ -279,6 +297,8 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     var runningCleanup = Set<String>()
     var analyzingRelease = Set<String>()
     var analyzingIteration = false
+    var settingUpMonitor = false
+    var togglingMonitor = false
     var selectedID: String?
     var initializedDetailID: String?
     var expandedSteps = Set<String>()
@@ -319,6 +339,12 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     let filter = NSSegmentedControl(labels: ["待推进", "全部", "已移出"], trackingMode: .selectOne, target: nil, action: nil)
     let document = stack(spacing: 10)
     let scroll = NSScrollView()
+    let rightDocument = stack(spacing: 10)
+    let rightScroll = NSScrollView()
+    lazy var activeDocument: NSStackView = document
+    var rootPanelView: PanelRootView?
+    let rightTabSwitcher = NSSegmentedControl(labels: ["发版总览", "需求详情", "自动排期"], trackingMode: .selectOne, target: nil, action: nil)
+    let rightPaneMeta = text("", size: 11, color: .secondaryLabelColor)
     let back = ActionButton("‹ 返回") {}
     let more = ActionButton("•••") {}
     let workingPill = ActionButton("0 工作中") {}
@@ -350,8 +376,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     private func updateFooter() {
         let feishu = compactTimestamp(effectiveFeishuVerifiedAt)
         let local = compactTimestamp(effectiveLocalUpdatedAt)
-        let conn = bridgeAvailable ? " · \(activeClient.displayName)" : " · \(activeClient.displayName) · 仅本地"
-        footer.stringValue = "飞书核验 \(feishu)\n本地更新 \(local)\(conn)"
+        let conn = bridgeAvailable ? activeClient.displayName : "\(activeClient.displayName) · 仅本地"
+        footer.stringValue = "飞书核验 \(feishu)  ·  本地更新 \(local)  ·  \(conn)"
+        footer.maximumNumberOfLines = 1
         footer.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         footer.toolTip = "当前接入：\(activeClient.displayName) · 飞书最近核验：\(usageDate(effectiveFeishuVerifiedAt, time: true)) · 本地记录最近更新：\(usageDate(effectiveLocalUpdatedAt, time: true))"
     }
@@ -470,47 +497,52 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
 
     override func loadView() {
         let root = PanelRootView(content: content)
+        rootPanelView = root
         view = root
         preferredContentSize = PanelStyle.size
         if let rounded = NSFont.systemFont(ofSize: 18, weight: .semibold).fontDescriptor.withDesign(.rounded) { headingTitle.font = NSFont(descriptor: rounded, size: 18) }
         more.setAccessibilityLabel("更多操作"); more.handler = { [weak self] in self?.showMore() }
+        more.widthAnchor.constraint(equalToConstant: 32).isActive = true
         workingPill.handler = { [weak self] in self?.handleWorkingPillTap() }
         workingPill.chip(.secondaryLabelColor, selected: false)
-        back.title = ""; back.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "返回需求列表")
-        back.setAccessibilityLabel("返回需求列表"); back.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        back.handler = { [weak self] in
-            guard let self else { return }
-            if self.selectedID != nil { self.selectedID = nil }
-            else if self.showingReleaseOverview { self.showingReleaseOverview = false }
-            else if self.showingScheduleView { self.showingScheduleView = false }
-            self.scroll.contentView.scroll(to: .zero); self.render()
-        }; back.isHidden = true
-        more.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        scheduleButton.chip(PanelStyle.teal, selected: false)
-        scheduleButton.toolTip = "为当前迭代输入开始/结束日期，按 90 小时自动排期并关联专属排期会话"
-        scheduleButton.handler = { [weak self] in self?.openScheduleView() }
-        releaseOverviewButton.chip(PanelStyle.violet, selected: false)
-        releaseOverviewButton.toolTip = "查看当前迭代发版日汇总（涉及服务、SQL/配置清单与总成本）"
-        releaseOverviewButton.handler = { [weak self] in self?.openReleaseOverview() }
-        let heading = stack([back, symbol("square.stack.3d.up.fill", color: PanelStyle.blue, size: 22), headingTitle, workingPill, spacer(), more], horizontal: true, spacing: 8)
-        content.addArrangedSubview(heading)
         iterationPicker.controlSize = .small; iterationPicker.font = .systemFont(ofSize: 11, weight: .medium)
         iterationPicker.setAccessibilityLabel("选择SOM迭代")
         iterationPicker.target = self; iterationPicker.action = #selector(iterationChanged)
-        iterationPicker.widthAnchor.constraint(equalToConstant: 142).isActive = true
-        content.addArrangedSubview(stack([iterationPicker, summary, spacer(), scheduleButton, releaseOverviewButton], horizontal: true, spacing: 6))
-        let clientCaption = text("接入客户端", size: 11, weight: .medium, color: .secondaryLabelColor)
+        iterationPicker.widthAnchor.constraint(equalToConstant: 168).isActive = true
+        let refreshButton = ActionButton("刷新需求") { [weak self] in self?.syncRequirements() }
+        refreshButton.chip(PanelStyle.blue, selected: false)
+        refreshButton.toolTip = "从已登录 Chrome 同步当前迭代需求"
+
+        // Top Bar Row 1: Brand + Iteration + Working Pill + Summary + Refresh + More
+        let heading = stack([
+            symbol("square.stack.3d.up.fill", color: PanelStyle.blue, size: 22),
+            headingTitle,
+            iterationPicker,
+            workingPill,
+            summary,
+            spacer(),
+            refreshButton,
+            more,
+        ], horizontal: true, spacing: 8)
+        content.addArrangedSubview(heading)
+
+        // Top Bar Row 2: Unified Command Strip (Client Switcher | Test Token)
+        let clientCaption = text("客户端", size: 11, weight: .medium, color: .secondaryLabelColor)
         clientCaption.setContentHuggingPriority(.required, for: .horizontal)
         clientSwitcher.selectedSegment = activeClient.segmentIndex
         clientSwitcher.controlSize = .small
         clientSwitcher.font = .systemFont(ofSize: 11, weight: .medium)
         clientSwitcher.segmentDistribution = .fillEqually
+        clientSwitcher.widthAnchor.constraint(equalToConstant: 244).isActive = true
         clientSwitcher.heightAnchor.constraint(equalToConstant: 24).isActive = true
         clientSwitcher.target = self; clientSwitcher.action = #selector(clientChanged)
         clientSwitcher.setAccessibilityLabel("选择接入客户端：Codex、Antigravity 或 Qoder")
-        let row = stack([clientCaption, clientSwitcher], horizontal: true, spacing: 8)
-        clientRow = row
-        content.addArrangedSubview(row)
+
+        let toolbarDivider = NSBox()
+        toolbarDivider.boxType = .separator
+        toolbarDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        toolbarDivider.heightAnchor.constraint(equalToConstant: 18).isActive = true
+
         let tokenCaption = text("测试 Token", size: 11, weight: .medium, color: .secondaryLabelColor)
         tokenCaption.setContentHuggingPriority(.required, for: .horizontal)
         testTokenField.controlSize = .small
@@ -530,18 +562,40 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         testTokenClearButton.chip(.secondaryLabelColor, selected: false)
         testTokenClearButton.handler = { [weak self] in self?.clearTestTokenAction() }
         testTokenClearButton.setAccessibilityLabel("清空测试环境 Token")
-        let tokenRowView = stack([testTokenIcon, tokenCaption, testTokenField, testTokenSaveButton, testTokenClearButton], horizontal: true, spacing: 6)
-        testTokenRow = tokenRowView
-        content.addArrangedSubview(tokenRowView)
+
+        let commandStrip = stack([
+            clientCaption,
+            clientSwitcher,
+            toolbarDivider,
+            testTokenIcon,
+            tokenCaption,
+            testTokenField,
+            testTokenSaveButton,
+            testTokenClearButton,
+        ], horizontal: true, spacing: 8)
+        clientRow = commandStrip
+        testTokenRow = commandStrip
+        content.addArrangedSubview(FrostedSurface(commandStrip, accent: PanelStyle.blue, inset: 8))
         updateTestTokenUI()
+
+        // Left Pane: Work Tasks Stream
+        let leftHeader = stack([
+            symbol("checklist", color: PanelStyle.blue, size: 14),
+            text("工作任务", size: 13, weight: .semibold, color: PanelStyle.ink),
+            spacer(),
+            filter,
+        ], horizontal: true, spacing: 6)
+        filter.selectedSegment = 0; filter.controlSize = .small; filter.font = .systemFont(ofSize: 11, weight: .medium)
+        filter.segmentDistribution = .fillEqually
+        filter.widthAnchor.constraint(equalToConstant: 184).isActive = true
+        filter.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        filter.target = self; filter.action = #selector(filterChanged)
+        filter.setAccessibilityLabel("需求筛选")
+
         search.placeholderString = "搜索需求、编号或代码库"; search.delegate = self
         search.controlSize = .regular; search.font = .systemFont(ofSize: 12); search.setAccessibilityLabel("搜索需求")
-        search.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        content.addArrangedSubview(search)
-        filter.selectedSegment = 0; filter.controlSize = .regular; filter.font = .systemFont(ofSize: 12, weight: .medium)
-        filter.segmentDistribution = .fillEqually; filter.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        filter.target = self; filter.action = #selector(filterChanged)
-        filter.setAccessibilityLabel("需求筛选"); content.addArrangedSubview(filter)
+        search.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
         scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false; scroll.borderType = .noBorder
         scroll.documentView = document
         document.translatesAutoresizingMaskIntoConstraints = false
@@ -551,13 +605,63 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
         scroll.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
-        content.addArrangedSubview(scroll)
+
+        let leftPane = stack([leftHeader, search, scroll], spacing: 8)
+        fillWidth(leftPane)
+        leftPane.widthAnchor.constraint(equalToConstant: PanelStyle.leftPaneWidth).isActive = true
+
+        // Vertical Split Divider
+        let paneDivider = NSBox()
+        paneDivider.boxType = .separator
+        paneDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+
+        // Right Pane: Release Overview / Requirement Detail / Auto Schedule
+        rightTabSwitcher.selectedSegment = rightMode.rawValue
+        rightTabSwitcher.controlSize = .regular
+        rightTabSwitcher.font = .systemFont(ofSize: 12, weight: .medium)
+        rightTabSwitcher.segmentDistribution = .fillEqually
+        rightTabSwitcher.widthAnchor.constraint(equalToConstant: 264).isActive = true
+        rightTabSwitcher.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        rightTabSwitcher.target = self
+        rightTabSwitcher.action = #selector(rightTabChanged)
+        rightTabSwitcher.setAccessibilityLabel("切换右侧面板：发版总览、需求详情或自动排期")
+
+        let rightHeader = stack([
+            rightTabSwitcher,
+            spacer(),
+            rightPaneMeta,
+        ], horizontal: true, spacing: 8)
+
+        rightScroll.hasVerticalScroller = true; rightScroll.autohidesScrollers = true; rightScroll.drawsBackground = false; rightScroll.borderType = .noBorder
+        rightScroll.documentView = rightDocument
+        rightDocument.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            rightDocument.leadingAnchor.constraint(equalTo: rightScroll.contentView.leadingAnchor),
+            rightDocument.topAnchor.constraint(equalTo: rightScroll.contentView.topAnchor),
+            rightDocument.widthAnchor.constraint(equalTo: rightScroll.contentView.widthAnchor),
+        ])
+        rightScroll.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
+
+        let rightPane = stack([rightHeader, rightScroll], spacing: 8)
+        fillWidth(rightPane)
+        rightPane.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+
+        let splitRow = stack([leftPane, paneDivider, rightPane], horizontal: true, spacing: 12)
+        splitRow.alignment = .top
+        splitRow.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
+        NSLayoutConstraint.activate([
+            leftPane.heightAnchor.constraint(equalTo: splitRow.heightAnchor),
+            paneDivider.heightAnchor.constraint(equalTo: splitRow.heightAnchor),
+            rightPane.heightAnchor.constraint(equalTo: splitRow.heightAnchor),
+            splitRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 360),
+        ])
+        content.addArrangedSubview(splitRow)
+
         notice.isHidden = true; content.addArrangedSubview(notice)
-        let refreshButton = ActionButton("刷新需求") { [weak self] in self?.syncRequirements() }
-        let bottom = stack([footer, spacer(), refreshButton], horizontal: true)
+        let dismissHint = text("点击外部空白处或按 Esc 收起", size: 10, color: .tertiaryLabelColor)
+        let bottom = stack([footer, spacer(), dismissHint], horizontal: true, spacing: 8)
         content.addArrangedSubview(bottom)
         fillWidth(content)
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
         updateFooter()
     }
 
@@ -641,6 +745,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                     UserDefaults.standard.set(parsed.rawValue, forKey: "selectedWorkbenchClient")
                 }
                 if let clients = snapshot.clients { self.clientStatuses = clients }
+                if let ocr = snapshot.ocr { self.ocrStatus = ocr }
                 if let tokenSummary = snapshot.testToken {
                     self.testTokenSummary = tokenSummary
                     self.updateTestTokenUI()
@@ -747,8 +852,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             return
         }
         pendingRender = false
-        let offset = scroll.contentView.bounds.origin
+        let leftOffset = scroll.contentView.bounds.origin
+        let rightOffset = rightScroll.contentView.bounds.origin
         document.arrangedSubviews.forEach { document.removeArrangedSubview($0); $0.removeFromSuperview() }
+        rightDocument.arrangedSubviews.forEach { rightDocument.removeArrangedSubview($0); $0.removeFromSuperview() }
         iterationSelection.reconcile(items)
         if let version = iterationSelection.version { UserDefaults.standard.set(version, forKey: "selectedSOMIteration") }
         let versions = Set(items.flatMap(\.allVersions)).sorted().reversed()
@@ -773,60 +880,81 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let workingInScopeCount = pending.filter { activity[$0.threadId ?? ""]?.status == "running" }.count
         let actionableCount = pending.filter { isActionableToday($0, derived: derivedMap[$0.id] ?? $0.derivedState(workflow)) }.count
         summary.stringValue = filter.selectedSegment == 2
-            ? "\(removed.count) 项已移出，保留历史"
+            ? "\(removed.count) 项已移出"
             : workingSummary.isConnected
                 ? "\(workingInScopeCount) 工作中 · \(completed) 已完成 · \(pending.count) 待推进"
                 : "\(completed) 已完成 · \(pending.count) 待推进（\(actionableCount) 可继续）"
         summary.toolTip = workingSummary.isConnected
             ? "当前全局 \(workingSummary.totalWorkingCount) 个任务正在工作（\(workingSummary.breakdownText)）；本视图 \(completed) 已完成 · \(pending.count) 待推进（\(actionableCount) 可继续）"
             : "\(completed) 已完成 · \(pending.count) 待推进（\(actionableCount) 可继续）"
+
         let detail = selectedID.flatMap { id in items.first { $0.id == id } }
-        let inSubView = detail != nil || showingReleaseOverview || showingScheduleView
-        headingTitle.stringValue = detail != nil ? "需求详情" : (showingReleaseOverview ? "发版日总览" : (showingScheduleView ? "迭代自动排期" : "迭代工作台"))
-        if let detail { summary.stringValue = "\(detail.iterationDisplayLabel)  ·  #\(detail.id)" }
-        else if showingReleaseOverview {
-            let verLabel = (iterationSelection.version == nil || iterationSelection.version == "all") ? "全部迭代" : "SOM-\(iterationSelection.version!)"
-            summary.stringValue = "\(verLabel) 发版汇总"
-        } else if showingScheduleView {
-            let targetVer = resolvedScheduleVersion()
-            summary.stringValue = targetVer.map { "SOM-\($0) 人天排期" } ?? "请选择具体迭代"
+        headingTitle.stringValue = "迭代工作台"
+        rightTabSwitcher.selectedSegment = rightMode.rawValue
+        let currentVersionKey = iterationSelection.version ?? "all"
+        let currentVersionLabel = (currentVersionKey == "all" || currentVersionKey.isEmpty) ? "全部迭代" : "SOM-\(currentVersionKey)"
+        switch rightMode {
+        case .releaseOverview:
+            rightPaneMeta.stringValue = "\(currentVersionLabel) 发版汇总"
+        case .detail:
+            rightPaneMeta.stringValue = detail.map { "\($0.iterationDisplayLabel) · #\($0.id)" } ?? "从左侧点击任意需求查看详情"
+        case .schedule:
+            rightPaneMeta.stringValue = resolvedScheduleVersion().map { "SOM-\($0) 人天排期" } ?? "请选择具体迭代"
         }
-        back.isHidden = !inSubView; workingPill.isHidden = inSubView; search.isHidden = inSubView; filter.isHidden = inSubView; iterationPicker.isHidden = detail != nil; scheduleButton.isHidden = inSubView; releaseOverviewButton.isHidden = inSubView; clientRow?.isHidden = inSubView; testTokenRow?.isHidden = inSubView
+
         testTokenSummary = tokenStore.readSummary()
         updateTestTokenUI()
         clientSwitcher.selectedSegment = activeClient.segmentIndex
         let currentClientStatus = clientStatuses.first { $0.id == activeClient.rawValue }
         clientSwitcher.toolTip = currentClientStatus.map { "\($0.name)：\($0.detail)" } ?? "切换默认接入客户端（新建会话默认使用所选客户端，已有需求保留原绑定）"
-        if let item = detail {
-            renderDetail(item)
-        } else if showingReleaseOverview {
-            renderReleaseOverview()
-        } else if showingScheduleView {
-            renderScheduleView()
+
+        // 1. Always render Left Pane (Work Tasks Stream)
+        activeDocument = document
+        if let workingCard = workingOverviewCard(workingSummary) { addDocumentView(workingCard) }
+        if let summaryBar = refreshSummaryCard() { addDocumentView(summaryBar) }
+        let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if filter.selectedSegment == 0 {
+            renderPendingList(pending, derivedMap: derivedMap, query: query)
         } else {
-            if let workingCard = workingOverviewCard(workingSummary) { addDocumentView(workingCard) }
-            if let summaryBar = refreshSummaryCard() { addDocumentView(summaryBar) }
-            let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if filter.selectedSegment == 0 {
-                renderPendingList(pending, derivedMap: derivedMap, query: query)
-            } else {
-                let pool = filter.selectedSegment == 2 ? removed : scoped
-                let visible = sortItems(pool.filter { $0.matches(query) }, derivedMap: derivedMap)
-                for item in visible { addDocumentView(card(item, derived: derivedMap[item.id])) }
-                if visible.isEmpty {
-                    let empty = stack([
-                        stack([symbol("tray", color: PanelStyle.blue, size: 24), spacer()], horizontal: true),
-                        text(items.isEmpty ? "暂无需求记录" : "没有匹配的需求", size: 14, weight: .medium),
-                        text(items.isEmpty ? "点击下方“刷新需求”，读取本轮迭代。" : "试试其他关键词，或切换到“全部”。", size: 12, color: .secondaryLabelColor, lines: 0),
-                    ], spacing: 10)
-                    fillWidth(empty); addDocumentView(FrostedSurface(empty, inset: 20))
-                }
+            let pool = filter.selectedSegment == 2 ? removed : scoped
+            let visible = sortItems(pool.filter { $0.matches(query) }, derivedMap: derivedMap)
+            for item in visible { addDocumentView(card(item, derived: derivedMap[item.id])) }
+            if visible.isEmpty {
+                let empty = stack([
+                    stack([symbol("tray", color: PanelStyle.blue, size: 24), spacer()], horizontal: true),
+                    text(items.isEmpty ? "暂无需求记录" : "没有匹配的需求", size: 14, weight: .medium),
+                    text(items.isEmpty ? "点击顶部“刷新需求”，读取本轮迭代。" : "试试其他关键词，或切换到“全部”。", size: 12, color: .secondaryLabelColor, lines: 0),
+                ], spacing: 10)
+                fillWidth(empty); addDocumentView(FrostedSurface(empty, inset: 20))
             }
         }
+
+        // 2. Render Right Pane (Release Overview / Requirement Detail / Auto Schedule)
+        activeDocument = rightDocument
+        switch rightMode {
+        case .releaseOverview:
+            if bridgeAvailable && !loadingReleaseSummary && loadedReleaseVersion != currentVersionKey {
+                loadReleaseSummary(silent: true)
+            }
+            renderReleaseOverview()
+        case .detail:
+            if let item = detail {
+                renderDetail(item)
+            } else {
+                renderEmptyDetailPlaceholder(pending: pending, derivedMap: derivedMap)
+            }
+        case .schedule:
+            renderScheduleView()
+        }
+        activeDocument = document
+
         updateFooter()
+        rootPanelView?.syncWidth()
         view.layoutSubtreeIfNeeded()
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(offset.y, max(0, document.frame.height - scroll.contentView.bounds.height))))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(leftOffset.y, max(0, document.frame.height - scroll.contentView.bounds.height))))
         scroll.reflectScrolledClipView(scroll.contentView)
+        rightScroll.contentView.scroll(to: NSPoint(x: 0, y: min(rightOffset.y, max(0, rightDocument.frame.height - rightScroll.contentView.bounds.height))))
+        rightScroll.reflectScrolledClipView(rightScroll.contentView)
         preferredContentSize = PanelStyle.size
         onLayoutChanged?()
     }
@@ -877,9 +1005,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                     rowViews.append(ColorBadge(item.iterationDisplayLabel, color: .secondaryLabelColor, size: 9))
                 }
                 let inspect = ActionButton("详情") { [weak self] in
-                    self?.selectedID = item.id
-                    self?.scroll.contentView.scroll(to: .zero)
-                    self?.render()
+                    self?.selectRequirementForDetail(item.id)
                 }
                 inspect.isBordered = false
                 inspect.contentTintColor = PanelStyle.blue
@@ -1138,8 +1264,52 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     }
 
     func addDocumentView(_ view: NSView) {
-        document.addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: document.widthAnchor).isActive = true
+        activeDocument.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: activeDocument.widthAnchor).isActive = true
+    }
+
+    func selectRequirementForDetail(_ id: String) {
+        selectedID = id
+        rightMode = .detail
+        rightScroll.contentView.scroll(to: .zero)
+        render()
+    }
+
+    @objc func rightTabChanged() {
+        let nextMode = RightPaneMode(rawValue: rightTabSwitcher.selectedSegment) ?? .releaseOverview
+        switch nextMode {
+        case .releaseOverview:
+            openReleaseOverview()
+        case .detail:
+            rightMode = .detail
+            rightScroll.contentView.scroll(to: .zero)
+            render()
+        case .schedule:
+            openScheduleView()
+        }
+    }
+
+    private func renderEmptyDetailPlaceholder(pending: [Requirement], derivedMap: [String: DerivedRequirementState]) {
+        let picks = sortItems(pending, derivedMap: derivedMap).prefix(4)
+        let body = stack([
+            stack([symbol("sidebar.right", color: PanelStyle.blue, size: 22), text("从左侧选择一项需求", size: 15, weight: .semibold, color: PanelStyle.ink), spacer()], horizontal: true, spacing: 8),
+            text("点击左侧任意任务卡片的「详情」，即可在此查看完整 14 步进度、OCR × Qoder 审查包、分支预检、上线清单与用量明细；左侧任务列表保持常驻方便随时切换。", size: 12, color: .secondaryLabelColor, lines: 0),
+        ], spacing: 10)
+        if !picks.isEmpty {
+            body.addArrangedSubview(text("快速进入待推进需求：", size: 11, weight: .semibold, color: PanelStyle.ink))
+            for item in picks {
+                let derived = derivedMap[item.id] ?? item.derivedState(workflow)
+                let btn = ActionButton("\(item.title)  ·  \(derived.focusStepName ?? derived.statusLabel) →") { [weak self] in
+                    self?.selectRequirementForDetail(item.id)
+                }
+                btn.accent(PanelStyle.blue)
+                btn.alignment = .left
+                btn.lineBreakMode = .byTruncatingTail
+                body.addArrangedSubview(btn)
+            }
+        }
+        fillWidth(body)
+        addDocumentView(FrostedSurface(body, accent: PanelStyle.blue, inset: 18, prominent: true))
     }
 
     func card(_ item: Requirement, derived precomputed: DerivedRequirementState? = nil) -> NSView {
@@ -1231,13 +1401,14 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             let note = text(noteValue, size: 11, color: .secondaryLabelColor, lines: 2); note.toolTip = derived.nextAction
             body.addArrangedSubview(note)
         }
-        let detail = ActionButton("详情") { [weak self] in self?.selectedID = item.id; self?.scroll.contentView.scroll(to: .zero); self?.render() }
-        detail.isBordered = false; detail.contentTintColor = PanelStyle.blue
+        let isSelected = (rightMode == .detail && selectedID == item.id)
+        let detail = ActionButton(isSelected ? "查看中" : "详情") { [weak self] in self?.selectRequirementForDetail(item.id) }
+        detail.isBordered = false; detail.contentTintColor = isSelected ? PanelStyle.teal : PanelStyle.blue
         detail.setAccessibilityLabel("查看 \(item.title) 详情")
         let controls = actionRow(item, prefix: [detail, spacer()])
         body.addArrangedSubview(controls)
         fillWidth(body)
-        return FrostedSurface(body, accent: color, prominent: true)
+        return FrostedSurface(body, accent: color, prominent: true, selected: isSelected)
     }
 
     func stageDescription(_ item: Requirement, derived: DerivedRequirementState? = nil) -> String {
@@ -1322,7 +1493,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let complete = item.complete(workflow)
         let tint: NSColor = !item.inIteration ? .secondaryLabelColor : complete ? PanelStyle.teal : derived.isBlocked ? blockerColor(derived.blockerKind) : PanelStyle.blue
         let badgeTitle = !item.inIteration ? "已移出" : complete ? "已完成" : derived.isBlocked ? (derived.blockerLabel ?? derived.statusLabel) : derived.statusLabel
-        let status = ColorBadge(badgeTitle, color: tint, size: 11, maxWidth: 260)
+        let status = ColorBadge(badgeTitle, color: tint, size: 11, maxWidth: 320)
         var topViews: [NSView] = [ColorBadge(item.priority ?? "需求", color: PanelStyle.violet)]
         if let boundClient = item.boundClient {
             topViews.append(ColorBadge(boundClient.displayName, color: clientColor(boundClient), size: 10))
@@ -1391,6 +1562,15 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             }
             if let reason = derived.blockerReason, !reason.isEmpty, reason != derived.nextAction {
                 body.addArrangedSubview(text("阻塞说明：\(reason)", size: 11, color: nextColor, lines: 0))
+            }
+            if derived.focusStepKey == "review" {
+                let busy = preparingReview.contains(item.id)
+                let quickOcr = ActionButton(busy ? "生成 OCR 审查包中…" : "准备 OCR × Qoder 审查包") { [weak self] in
+                    self?.prepareOcrReview(for: item)
+                }
+                quickOcr.accent(PanelStyle.violet, primary: true)
+                quickOcr.isEnabled = !busy
+                body.addArrangedSubview(stack([quickOcr, spacer()], horizontal: true, spacing: 8))
             }
             fillWidth(body); addDocumentView(FrostedSurface(body, accent: nextColor))
         }
@@ -1489,7 +1669,14 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     private func renderCodeAndPreflightSection(_ item: Requirement) {
         let isChecking = preflighting.contains(item.id)
         let isScanningCleanup = scanningCleanup.contains(item.id)
+        let isPreparingReview = preparingReview.contains(item.id)
         let preflight = preflights[item.id]
+        let ocrBtn = ActionButton(isPreparingReview ? "OCR分析中…" : "OCR 审查") { [weak self] in
+            self?.prepareOcrReview(for: item)
+        }
+        ocrBtn.chip(PanelStyle.violet, selected: reviewPackets[item.id] != nil)
+        ocrBtn.isEnabled = !isPreparingReview
+        ocrBtn.toolTip = "运行 ocr delegate 确定性筛选文件与语言规则，生成 Qoder (GLM-5.4) 审查包"
         let recheck = ActionButton(isChecking ? "预检中…" : (preflight == nil ? "分支预检" : "重新预检")) { [weak self] in
             self?.runPreflight(for: item, silent: false)
         }
@@ -1502,7 +1689,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         scanCleanBtn.chip(.secondaryLabelColor, selected: false)
         scanCleanBtn.isEnabled = !isScanningCleanup
         scanCleanBtn.toolTip = "只读扫描本需求已合入且工作区干净的本地 Worktree 与需求分支"
-        addDocumentView(stack([sectionHeading("代码与分支", icon: "point.3.connected.trianglepath.dotted", color: PanelStyle.blue), spacer(), scanCleanBtn, recheck], horizontal: true, spacing: 6))
+        addDocumentView(stack([sectionHeading("代码与分支", icon: "point.3.connected.trianglepath.dotted", color: PanelStyle.blue), spacer(), ocrBtn, scanCleanBtn, recheck], horizontal: true, spacing: 6))
+
+        renderOcrReviewCard(item)
 
         if let scan = cleanupScans[item.id] {
             let cleanBody = stack(spacing: 6)
@@ -2145,6 +2334,112 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         }
     }
 
+    func prepareOcrReview(for item: Requirement) {
+        if preparingReview.contains(item.id) { return }
+        preparingReview.insert(item.id)
+        reviewErrors.removeValue(forKey: item.id)
+        showNotice("正在通过 ocr delegate 确定性筛选文件并匹配规则…")
+        render()
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> OcrReviewPacket in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("prepareReview", fields: ["id": item.id])
+                return try JSONDecoder().decode(OcrReviewPacket.self, from: data)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.preparingReview.remove(item.id)
+                switch result {
+                case .success(let packet):
+                    self.reviewPackets[item.id] = packet
+                    self.reviewErrors.removeValue(forKey: item.id)
+                    self.showNotice(packet.summary, warning: packet.totalReviewable == 0)
+                case .failure(let error):
+                    self.reviewErrors[item.id] = error.localizedDescription
+                    self.showNotice("准备 OCR 审查包失败：\(error.localizedDescription)", warning: true)
+                }
+                self.render()
+            }
+        }
+    }
+
+    private func renderOcrReviewCard(_ item: Requirement) {
+        if let err = reviewErrors[item.id] {
+            let errBody = stack([
+                stack([symbol("exclamationmark.triangle.fill", color: PanelStyle.amber, size: 13), text("OCR 审查包生成失败", size: 12, weight: .semibold, color: PanelStyle.amber), spacer()], horizontal: true, spacing: 6),
+                text(err, size: 11, color: .secondaryLabelColor, lines: 0),
+            ], spacing: 6)
+            fillWidth(errBody)
+            addDocumentView(FrostedSurface(errBody, accent: PanelStyle.amber, inset: 12))
+            return
+        }
+        guard let packet = reviewPackets[item.id] else { return }
+        let body = stack(spacing: 8)
+        let badgeColor: NSColor = packet.totalReviewable > 0 ? PanelStyle.violet : .secondaryLabelColor
+        let header = stack([
+            symbol("checkmark.shield.fill", color: badgeColor, size: 14),
+            text("OCR × Qoder (\(packet.model))", size: 12, weight: .semibold, color: PanelStyle.ink),
+            ColorBadge("待审 \(packet.totalReviewable) 文件 · +\(packet.totalInsertions)/-\(packet.totalDeletions)", color: badgeColor, size: 10),
+            spacer(),
+            text(compactTimestamp(packet.generatedAt), size: 10, color: .secondaryLabelColor),
+        ], horizontal: true, spacing: 6)
+        body.addArrangedSubview(header)
+        body.addArrangedSubview(text(packet.summary, size: 11, color: PanelStyle.ink, lines: 0))
+        if !packet.rulePatterns.isEmpty {
+            let ruleText = "命中规则（\(packet.rulePatterns.count)）：" + packet.rulePatterns.prefix(5).joined(separator: "、")
+            body.addArrangedSubview(text(ruleText, size: 10, color: .secondaryLabelColor, lines: 0))
+        }
+        for repo in packet.repos {
+            let rangeDesc = repo.from.map { "\($0)..\(repo.to ?? "HEAD")" } ?? "workspace"
+            let line = "• [\(repo.repo)] \(rangeDesc) · 待审 \(repo.reviewableCount) / 排除 \(repo.excludedCount)（+\(repo.totalInsertions)/-\(repo.totalDeletions)）"
+            body.addArrangedSubview(text(line, size: 10, color: repo.error != nil ? PanelStyle.red : .secondaryLabelColor, lines: 0))
+            if let note = repo.uncommittedNote, !note.isEmpty {
+                body.addArrangedSubview(text("  ⚠ \(note)", size: 10, color: PanelStyle.amber, lines: 0))
+            }
+            if let files = repo.reviewableFiles, !files.isEmpty {
+                let sample = files.prefix(4).map(\.path).joined(separator: "，")
+                let suffix = files.count > 4 ? " 等 \(files.count) 个文件" : ""
+                body.addArrangedSubview(text("  文件：\(sample)\(suffix)", size: 10, color: .secondaryLabelColor, lines: 2))
+            }
+        }
+        let launchQoderBtn = ActionButton("唤起 Qoder 审查") { [weak self] in
+            guard let self else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(packet.prompt, forType: .string)
+            let opened = self.openClientApp(.qoder, closePopover: true)
+            if opened {
+                if AXIsProcessTrusted() {
+                    self.scheduleAutoNewChatAndPaste(for: .qoder)
+                    FloatingToast.show("已在 Qoder 新建并预填 OCR 审查包，请确认模型为 GLM-5.4 后回车发送", duration: 3.6)
+                } else {
+                    FloatingToast.show("已复制 OCR 审查包并打开 Qoder，请在 GLM-5.4 会话按 ⌘V 发送", duration: 3.4)
+                }
+            } else {
+                self.showNotice("已复制 OCR 审查包，但未检测到 Qoder.app，请手动打开粘贴。", warning: true)
+            }
+        }
+        launchQoderBtn.accent(PanelStyle.violet, primary: true)
+        launchQoderBtn.isEnabled = packet.totalReviewable > 0
+
+        let copyPromptBtn = ActionButton("复制审查包") { [weak self] in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(packet.prompt, forType: .string)
+            self?.showNotice("已复制 OCR × Qoder (GLM-5.4) 审查 Prompt 到剪贴板。")
+        }
+        copyPromptBtn.chip(PanelStyle.blue, selected: false)
+
+        let openPromptBtn = ActionButton("查看文件") {
+            NSWorkspace.shared.open(URL(fileURLWithPath: packet.promptPath))
+        }
+        openPromptBtn.chip(.secondaryLabelColor, selected: false)
+
+        let actions = stack([launchQoderBtn, copyPromptBtn, openPromptBtn, spacer()], horizontal: true, spacing: 6)
+        body.addArrangedSubview(actions)
+        fillWidth(body)
+        addDocumentView(FrostedSurface(body, accent: badgeColor, inset: 12))
+    }
+
     func runPreflight(for item: Requirement, silent: Bool = false, completion: ((Result<RepoPreflightResult, Error>) -> Void)? = nil) {
         if preflighting.contains(item.id) { return }
         preflighting.insert(item.id)
@@ -2255,10 +2550,8 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         }
 
         if openDetail {
-            selectedID = item.id
-            scroll.contentView.scroll(to: .zero)
             showNotice("已打开预检详情，核对项目目录与分支后再继续。", warning: isError)
-            render()
+            selectRequirementForDetail(item.id)
         } else if proceed {
             dispatchContinue(item)
         } else {
@@ -2458,8 +2751,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     @objc func iterationChanged() {
         iterationSelection.version = iterationPicker.selectedItem?.representedObject as? String
         blockerFilter = .all
+        loadedReleaseVersion = nil
         notifyStatusChanged()
         scroll.contentView.scroll(to: .zero)
+        rightScroll.contentView.scroll(to: .zero)
         if showingReleaseOverview {
             loadReleaseSummary()
         }
@@ -2483,6 +2778,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         }
         clientMenuItem.submenu = submenu
         menu.addItem(clientMenuItem)
+        let ocrReadyText = (ocrStatus?.readyForQoderDelegate == true) ? "OCR × Qoder 审查（已就绪）" : (ocrStatus?.installed == true ? "OCR × Qoder 审查（缺 Qoder Skill）" : "OCR × Qoder 审查（待核对）")
+        let ocrInfoItem = NSMenuItem(title: ocrReadyText, action: nil, keyEquivalent: "")
+        ocrInfoItem.isEnabled = false
+        menu.addItem(ocrInfoItem)
         menu.addItem(.separator())
         let autoComposeTitle = AXIsProcessTrusted() ? "自动新建会话并预填（已生效）" : "授权自动新建会话并预填（未生效）…"
         for (title, action) in [
@@ -2574,10 +2873,8 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     // MARK: - Release Prep, Prod Verify, Manual Close, Release Overview & Worktree Cleanup
 
     func openReleaseOverview() {
-        selectedID = nil
-        showingScheduleView = false
-        showingReleaseOverview = true
-        scroll.contentView.scroll(to: .zero)
+        rightMode = .releaseOverview
+        rightScroll.contentView.scroll(to: .zero)
         loadReleaseSummary()
         render()
     }
@@ -2585,11 +2882,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     // MARK: - Iteration 90h Auto-Schedule & Dedicated Schedule Session
 
     func openScheduleView() {
-        selectedID = nil
-        showingReleaseOverview = false
-        showingScheduleView = true
+        rightMode = .schedule
         scheduleInputVersion = nil
-        scroll.contentView.scroll(to: .zero)
+        rightScroll.contentView.scroll(to: .zero)
         render()
     }
 
@@ -3035,10 +3330,11 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         }
     }
 
-    func loadReleaseSummary() {
+    func loadReleaseSummary(silent: Bool = false) {
         let version = iterationSelection.version ?? "all"
+        loadedReleaseVersion = version
         loadingReleaseSummary = true
-        render()
+        if !silent { render() }
         let bridge = self.bridge, workspace = configuration.workspace
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> ReleaseSummaryPayload in
@@ -3053,7 +3349,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 case .success(let summary):
                     self.releaseSummary = summary
                 case .failure(let error):
-                    self.showNotice("加载发版总览失败：\(error.localizedDescription)", warning: true)
+                    self.loadedReleaseVersion = nil
+                    if !silent {
+                        self.showNotice("加载发版总览失败：\(error.localizedDescription)", warning: true)
+                    }
                 }
                 self.render()
             }
@@ -3189,6 +3488,112 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             addDocumentView(FrostedSurface(docBody, accent: PanelStyle.violet, inset: 10))
         }
 
+        // 1.3 som-radar Release Monitor Bot Card
+        let monInfo = summary.releaseMonitor
+        let monURLString = monInfo?.monitorUrl ?? "https://som-radar--som.ali-test.xlbsoft.com/#/log-monitor"
+        let monRules = monInfo?.rules ?? []
+        let monConfigured = !(monInfo?.chatId ?? "").isEmpty && !monRules.isEmpty
+        let monEnabled = monInfo?.enabled == true
+        let monBody = stack(spacing: 6)
+
+        if monConfigured {
+            let syncMonBtn = ActionButton(settingUpMonitor ? "更新中…" : "更新规则") { [weak self] in
+                self?.setupReleaseMonitor()
+            }
+            syncMonBtn.isEnabled = !settingUpMonitor && !togglingMonitor
+            syncMonBtn.accent(PanelStyle.violet)
+            syncMonBtn.toolTip = "复用当前飞书监控群，按最新需求与代码改动原地更新 som-radar 灰度/生产/数据核对规则"
+
+            let toggleMonBtn = ActionButton(togglingMonitor ? "切换中…" : (monEnabled ? "暂停监控" : "恢复监控")) { [weak self] in
+                self?.toggleReleaseMonitor(enabled: !monEnabled)
+            }
+            toggleMonBtn.isEnabled = !settingUpMonitor && !togglingMonitor
+            toggleMonBtn.accent(monEnabled ? PanelStyle.amber : PanelStyle.teal)
+
+            var monHeader: [NSView] = [
+                symbol("bell.badge.fill", color: monEnabled ? PanelStyle.teal : PanelStyle.amber, size: 13),
+                text("发布监控机器人", size: 12, weight: .semibold, color: PanelStyle.ink),
+                ColorBadge(monEnabled ? "运行中" : "已停用", color: monEnabled ? PanelStyle.teal : PanelStyle.amber, size: 9),
+            ]
+            if let botName = monInfo?.botName, !botName.isEmpty {
+                monHeader.append(ColorBadge(botName, color: PanelStyle.blue, size: 9))
+            }
+            monHeader.append(spacer())
+            monHeader.append(syncMonBtn)
+            monHeader.append(toggleMonBtn)
+            if let monURL = URL(string: monURLString) {
+                let openRadarBtn = ActionButton("som-radar") {
+                    NSWorkspace.shared.open(monURL)
+                }
+                openRadarBtn.accent(PanelStyle.blue)
+                monHeader.append(openRadarBtn)
+            }
+            monBody.addArrangedSubview(stack(monHeader, horizontal: true, spacing: 6))
+
+            if let chatId = monInfo?.chatId, !chatId.isEmpty {
+                let chatDisplay = (monInfo?.chatName?.isEmpty == false ? "\(monInfo!.chatName!) · " : "") + chatId
+                let chatLabel = text("飞书告警群：\(chatDisplay)", size: 10, color: PanelStyle.blue, lines: 1)
+                chatLabel.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+                chatLabel.isSelectable = true
+                let copyChatBtn = ActionButton("复制群ID") { [weak self] in
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(chatId, forType: .string)
+                    self?.showNotice("已复制飞书监控群 chat_id：\(chatId)")
+                }
+                copyChatBtn.accent(PanelStyle.teal)
+                monBody.addArrangedSubview(stack([chatLabel, spacer(), copyChatBtn], horizontal: true, spacing: 6))
+            }
+
+            let ruleBadges: [NSView] = monRules.map { rule in
+                let label = rule.kindLabel ?? rule.ruleId
+                let interval = (rule.interval ?? "").replacingOccurrences(of: "PT", with: "").lowercased()
+                let badgeText = interval.isEmpty ? label : "\(label) \(interval)"
+                let badgeColor: NSColor = (rule.enabled == true) ? PanelStyle.teal : .secondaryLabelColor
+                return ColorBadge(badgeText, color: badgeColor, size: 9)
+            }
+            if !ruleBadges.isEmpty {
+                monBody.addArrangedSubview(stack(ruleBadges + [spacer()], horizontal: true, spacing: 5))
+            }
+
+            var monFoot: [String] = []
+            if let svcs = monInfo?.services, !svcs.isEmpty {
+                monFoot.append("服务：\(svcs.joined(separator: "、"))")
+            }
+            if let verifyCount = monInfo?.dataVerifyCount, verifyCount > 0 {
+                monFoot.append("含数据核对监控（\(verifyCount) 项需求）")
+            }
+            monFoot.append("正常静默，报错/超时发群 @ 你")
+            monBody.addArrangedSubview(text(monFoot.joined(separator: " · "), size: 10, color: .secondaryLabelColor, lines: 0))
+            fillWidth(monBody)
+            addDocumentView(FrostedSurface(monBody, accent: monEnabled ? PanelStyle.teal : PanelStyle.amber, inset: 10))
+        } else {
+            let addMonBtn = ActionButton(settingUpMonitor ? "正在拉群并配置…" : "一键添加监控机器人") { [weak self] in
+                self?.setupReleaseMonitor()
+            }
+            addMonBtn.isEnabled = !settingUpMonitor
+            addMonBtn.accent(PanelStyle.teal, primary: true)
+            addMonBtn.toolTip = "在飞书为你和 som-radar 机器人自动拉群，并按本迭代需求自动配置灰度/生产日志与数据核对监控规则"
+
+            var emptyMonRow: [NSView] = [
+                symbol("bell.badge.plus", color: PanelStyle.teal, size: 13),
+                text("发布监控机器人", size: 12, weight: .semibold, color: PanelStyle.ink),
+                ColorBadge("未配置", color: .secondaryLabelColor, size: 9),
+                spacer(),
+                addMonBtn,
+            ]
+            if let monURL = URL(string: monURLString) {
+                let openRadarBtn = ActionButton("som-radar") {
+                    NSWorkspace.shared.open(monURL)
+                }
+                openRadarBtn.accent(PanelStyle.blue)
+                emptyMonRow.append(openRadarBtn)
+            }
+            monBody.addArrangedSubview(stack(emptyMonRow, horizontal: true, spacing: 6))
+            monBody.addArrangedSubview(text("一键为你和机器人拉专属飞书群，并在 som-radar 自动创建本迭代「灰度 + 生产」需求日志监控（含 SQL / 核验需求时同步开启数据核对异常监控）；平时静默，有异常自动发群 @ 你并附 AI 诊断。", size: 10, color: .secondaryLabelColor, lines: 0))
+            fillWidth(monBody)
+            addDocumentView(FrostedSurface(monBody, accent: PanelStyle.teal, inset: 10))
+        }
+
         // 1.5 Cross-Requirement DDL Conflicts Banner
         if let conflicts = summary.conflicts, !conflicts.isEmpty {
             let conflictBody = stack(spacing: 6)
@@ -3239,10 +3644,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             let pvBody = stack(spacing: 8)
             for entry in summary.prodVerifyQueue {
                 let jump = ActionButton("详情 →") { [weak self] in
-                    self?.showingReleaseOverview = false
-                    self?.selectedID = entry.id
-                    self?.scroll.contentView.scroll(to: .zero)
-                    self?.render()
+                    self?.selectRequirementForDetail(entry.id)
                 }
                 jump.isBordered = false; jump.contentTintColor = PanelStyle.blue
                 let rowViews: [NSView] = [
@@ -3299,10 +3701,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 ], horizontal: true, spacing: 6))
                 for req in svc.items {
                     let jump = ActionButton("详情") { [weak self] in
-                        self?.showingReleaseOverview = false
-                        self?.selectedID = req.id
-                        self?.scroll.contentView.scroll(to: .zero)
-                        self?.render()
+                        self?.selectRequirementForDetail(req.id)
                     }
                     jump.isBordered = false; jump.contentTintColor = PanelStyle.blue
                     let stateText = req.complete ? "已完结" : (req.prepDone ? "待上线/核验" : (req.qaDone ? "待上线准备" : "研发/测试中"))
@@ -3536,6 +3935,67 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                     if self.showingReleaseOverview { self.loadReleaseSummary() }
                 case .failure(let error):
                     self.showNotice("智能识别失败：\(error.localizedDescription)", warning: true)
+                }
+                self.render()
+            }
+        }
+    }
+
+    private func setupReleaseMonitor() {
+        guard !settingUpMonitor else { return }
+        settingUpMonitor = true
+        let version = iterationSelection.version ?? "all"
+        let versionLabel = (version != "all" && !version.isEmpty) ? "SOM-\(version)" : "全部迭代"
+        showNotice("正在为 \(versionLabel) 拉飞书监控群并向 som-radar 配置灰度/生产与数据核对监控规则…")
+        render()
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> Data in
+                try bridge.ensureRunning(workspace: workspace)
+                return try bridge.request("setupReleaseMonitor", fields: ["version": version])
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.settingUpMonitor = false
+                switch result {
+                case .success(let data):
+                    let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                    let chatAction = obj?["chatAction"] as? String
+                    let rules = (obj?["rules"] as? [[String: Any]]) ?? []
+                    let dataVerifyCount = obj?["dataVerifyCount"] as? Int ?? 0
+                    let chatHint = chatAction == "created" ? "已新建飞书告警群" : "已复用飞书告警群"
+                    let verifyHint = dataVerifyCount > 0 ? "（含数据核对监控 \(dataVerifyCount) 项）" : ""
+                    self.showNotice("监控机器人配置完成：\(chatHint)，已同步 \(rules.count) 条 som-radar 规则\(verifyHint)。")
+                    self.loadReleaseSummary()
+                case .failure(let error):
+                    self.showNotice("添加监控机器人失败：\(error.localizedDescription)", warning: true)
+                }
+                self.render()
+            }
+        }
+    }
+
+    private func toggleReleaseMonitor(enabled: Bool) {
+        guard !togglingMonitor else { return }
+        togglingMonitor = true
+        let version = iterationSelection.version ?? "all"
+        showNotice(enabled ? "正在恢复 som-radar 监控规则…" : "正在暂停 som-radar 监控规则…")
+        render()
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> Data in
+                try bridge.ensureRunning(workspace: workspace)
+                return try bridge.request("toggleReleaseMonitor", fields: ["version": version, "enabled": enabled])
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.togglingMonitor = false
+                switch result {
+                case .success:
+                    self.showNotice(enabled ? "已恢复本迭代 som-radar 监控规则。" : "已暂停本迭代 som-radar 监控规则。")
+                    self.loadReleaseSummary()
+                case .failure(let error):
+                    self.showNotice("切换监控状态失败：\(error.localizedDescription)", warning: true)
                 }
                 self.render()
             }
@@ -3868,8 +4328,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var idleTimer: Timer?
     var visibleTimer: Timer?
     var previewWindow: NSWindow?
+    var isPresentingModal = false
+    var globalClickMonitor: Any?
+    var localKeyMonitor: Any?
+    var resignActiveObserver: NSObjectProtocol?
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "迭代工作台")
+        appMenu.addItem(withTitle: "退出迭代工作台", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApplication.shared.mainMenu = mainMenu
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.popover.isShown, !self.isPresentingModal else { return }
+                let clickPoint = NSEvent.mouseLocation
+                if let buttonWindow = self.statusItem?.button?.window, buttonWindow.frame.contains(clickPoint) {
+                    return
+                }
+                if let popoverWindow = self.popover.contentViewController?.view.window, popoverWindow.frame.contains(clickPoint) {
+                    return
+                }
+                self.popover.performClose(nil)
+            }
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self, self.popover.isShown, !self.isPresentingModal else { return event }
+            if event.keyCode == 53 {
+                let firstResponder = self.popover.contentViewController?.view.window?.firstResponder
+                if !(firstResponder is NSTextView) {
+                    self.popover.performClose(nil)
+                    return nil
+                }
+            }
+            return event
+        }
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.popover.isShown, !self.isPresentingModal else { return }
+                self.popover.performClose(nil)
+            }
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let monitor = globalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalClickMonitor = nil
+        }
+        if let monitor = localKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            localKeyMonitor = nil
+        }
+        if let observer = resignActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignActiveObserver = nil
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
         guard let configURL = Bundle.main.url(forResource: "configuration", withExtension: "json"),
               let workflowURL = Bundle.main.url(forResource: "workflow", withExtension: "json"),
               let config = try? JSONDecoder().decode(AppConfiguration.self, from: Data(contentsOf: configURL)),
@@ -3904,6 +4447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         controller.onModalPresentationChanged = { [weak self] presenting in
             guard let self else { return }
+            self.isPresentingModal = presenting
             self.popover.behavior = presenting ? .applicationDefined : .transient
         }
         controller.onRequestClosePopover = { [weak self] in
@@ -3948,7 +4492,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func togglePopover() {
         guard let button = statusItem.button else { return }
         if popover.isShown { popover.performClose(nil) }
-        else { stabilizePanelSize(); NSApplication.shared.activate(ignoringOtherApps: true); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
+        else {
+            stabilizePanelSize()
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
     }
     func stabilizePanelSize() {
         let size = PanelStyle.size
@@ -3957,6 +4506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
     func popoverWillShow(_ notification: Notification) {
         stabilizePanelSize()
+        installDismissMonitors()
         controller.isPanelVisible = true
         if controller.pendingRender { controller.render() }
         controller.refresh(includeBridge: true)
@@ -3967,6 +4517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         visibleTimer?.tolerance = 1
     }
     func popoverDidClose(_ notification: Notification) {
+        removeDismissMonitors()
         controller.isPanelVisible = false
         visibleTimer?.invalidate(); visibleTimer = nil
     }
