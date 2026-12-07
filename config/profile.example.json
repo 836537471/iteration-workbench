@@ -1,0 +1,11 @@
+{
+  "owner": "你的姓名",
+  "ownerId": "",
+  "department": "SOM",
+  "defaultClient": "qoder",
+  "workspaceRoot": "/Users/yourname/workspace",
+  "feishuProjectUrl": "https://project.feishu.cn/xlb/story/homepage",
+  "feishuArchiveRootToken": "",
+  "feishuArchiveRootUrl": "",
+  "gatewayOrigin": ""
+}

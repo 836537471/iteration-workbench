@@ -1,0 +1,22 @@
+{
+  "name": "iteration-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "node server.mjs",
+    "start:agent": "zsh scripts/start-menubar-agent.sh",
+    "build:menubar": "zsh scripts/build-menubar.sh",
+    "test:menubar": "zsh scripts/test-menubar.sh",
+    "probe": "node scripts/probe.mjs",
+    "test": "node --test test/*.test.mjs",
+    "benchmark": "node scripts/benchmark-performance.mjs",
+    "wb": "node scripts/wb.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "chrome-devtools-mcp": "1.12.0",
+    "ws": "^8.18.3"
+  }
+}

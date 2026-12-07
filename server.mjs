@@ -1,0 +1,160 @@
+import http from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { Store } from './lib/store.mjs';
+import { SCOPE, STEPS, BLOCKER_GROUPS, summarizeProgress } from './lib/workflow.mjs';
+import { checkConnections } from './lib/connections.mjs';
+import { ChromeRequirementReader } from './lib/chrome-requirements.mjs';
+import { RequirementRefresh } from './lib/requirement-refresh.mjs';
+import { MultiClientActivityReader } from './lib/client-activity.mjs';
+import { DesktopBridge } from './lib/desktop-bridge.mjs';
+import { Continuation, ContinuationError, buildContinuePrompt } from './lib/continuation.mjs';
+import { listIterations, isInIteration } from './lib/iterations.mjs';
+import { runRepoPreflight } from './lib/repo-preflight.mjs';
+import { isClientId, probeClients } from './lib/client-providers.mjs';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const files = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/glass.css', ['glass.css', 'text/css; charset=utf-8']],
+  ['/scenes.js', ['scenes.js', 'text/javascript; charset=utf-8']],
+  ...['island', 'mountains', 'orbit', 'forest'].map(name => [`/assets/scene-${name}.png`, [`assets/scene-${name}.png`, 'image/png']]),
+  ...['island', 'mountains', 'orbit', 'forest'].map(name => [`/assets/diorama-${name}.png`, [`assets/diorama-${name}.png`, 'image/png']]),
+  ...['island', 'mountains', 'orbit', 'forest'].flatMap(name => ['', '-thumb'].map(suffix => [`/assets/diorama-${name}${suffix}.webp`, [`assets/diorama-${name}${suffix}.webp`, 'image/webp']])),
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+  ['/icons.svg', ['icons.svg', 'image/svg+xml']],
+  ['/fonts/geist-latin.woff2', ['fonts/geist-latin.woff2', 'font/woff2']],
+]);
+
+export function createWorkbench({ store, probe = checkConnections, requirementReader = new ChromeRequirementReader(), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients }) {
+  let connections = [];
+  let checkedAt = null;
+  let inFlight;
+  const requirementRefresh = new RequirementRefresh(store, requirementReader);
+  const continuation = new Continuation(store, bridge, { activityReader });
+  async function refresh() {
+    if (inFlight) return inFlight;
+    inFlight = (async () => {
+      connections = await probe(store.list());
+      checkedAt = new Date().toISOString();
+    })().finally(() => { inFlight = null; });
+    return inFlight;
+  }
+  function overview() {
+    const allItems = store.list(), items = allItems.filter(isInIteration);
+    const activeClient = store.getClient();
+    return { scope: SCOPE, activeClient, clients: clientProber(), iterations: listIterations(allItems), steps: STEPS, items, removedItems: allItems.filter(item=>!isInIteration(item)), connections, checkedAt,
+      mode: 'manual_client_continuation',
+      sourceScope: `Google Chrome：全部需求 · 后端负责人${SCOPE.owner} · SOM 部门迭代自动识别；未显示已终止数据。已保存 ${items.length} 条需求及历史进度。`,
+      blockerGroups: BLOCKER_GROUPS,
+      timestamps: store.timestamps(),
+      requirementRefresh: requirementRefresh.state,
+      activity: activityReader.read(items, activeClient),
+      counts: summarizeProgress(items),
+      events: store.events(),
+    };
+  }
+  const server = http.createServer(async (req, res) => {
+    const host = req.headers.host || '';
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) { res.writeHead(403); res.end('Local access only'); return; }
+    const url = new URL(req.url, `http://${host}`);
+    const send = (status, data) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify(data));
+    };
+    try {
+      if (req.method === 'GET' && url.pathname === '/api/overview') { send(200, overview()); return; }
+      if (req.method === 'GET' && url.pathname === '/api/activity') { send(200, activityReader.read(store.list(), store.getClient())); return; }
+      if (req.method === 'POST' && url.pathname === '/api/client') {
+        if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
+        if (!req.headers['content-type']?.startsWith('application/json')) { send(415, { error: '需要 JSON 请求' }); return; }
+        let body = '';
+        for await (const chunk of req) { body += chunk; if (body.length > 512) { send(413, { error: '请求过大' }); return; } }
+        let input;
+        try { input = JSON.parse(body); } catch { send(400, { error: '请求内容不合法' }); return; }
+        if (!input || !isClientId(input.client) || Object.keys(input).some(key => key !== 'client')) {
+          send(400, { error: '仅支持选择 codex、antigravity 或 qoder' }); return;
+        }
+        const activeClient = store.setClient(input.client);
+        send(200, { activeClient, clients: clientProber() }); return;
+      }
+      const preflightMatch = url.pathname.match(/^\/api\/requirements\/([a-z0-9-]+)\/preflight$/);
+      if (preflightMatch && req.method === 'GET') {
+        const item = store.list().find(item => item.id === preflightMatch[1]);
+        if (!item) { send(404, { error: '未找到需求' }); return; }
+        send(200, await preflightReader(item)); return;
+      }
+      const resumeMatch = url.pathname.match(/^\/api\/requirements\/([a-z0-9-]+)\/continue$/);
+      if (resumeMatch && req.method === 'GET') {
+        const item = store.list().find(item => item.id === resumeMatch[1]);
+        if (!item) { send(404, { error: '未找到需求' }); return; }
+        send(200, { prompt: buildContinuePrompt(item), lastRequest: continuation.state(item.id) ? JSON.parse(continuation.state(item.id)) : null }); return;
+      }
+      if (resumeMatch && req.method === 'POST') {
+        if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
+        if (!req.headers['content-type']?.startsWith('application/json')) { send(415, { error: '需要 JSON 请求' }); return; }
+        let body = '';
+        for await (const chunk of req) { body += chunk; if (body.length > 1024) { send(413, { error: '请求过大' }); return; } }
+        let input;
+        try { input = JSON.parse(body); } catch { send(400, { error: '请求内容不合法' }); return; }
+        if (!input || Object.keys(input).some(key => key !== 'requestId')) { send(400, { error: '仅允许发送该需求的固定继续指令' }); return; }
+        send(202, await continuation.start(resumeMatch[1], input.requestId)); return;
+      }
+      if (req.method === 'GET' && /^\/api\/requirements\/[a-z0-9-]+$/.test(url.pathname)) {
+        const item = store.list().find(item => item.id === url.pathname.split('/').pop());
+        send(item ? 200 : 404, item || { error: '未找到需求' }); return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/refresh') {
+        if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
+        await refresh(); send(200, overview()); return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/requirements/refresh') {
+        if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
+        send(202, requirementRefresh.start()); return;
+      }
+      if (req.method === 'GET' && files.has(url.pathname)) {
+        const [filename, type] = files.get(url.pathname);
+        const path=join(root,'public',filename);
+        const info=await stat(path);
+        const etag=`W/"${info.size.toString(16)}-${info.mtimeMs.toString(16)}"`;
+        const headers={
+          'Content-Type': type, 'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+          'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer',
+          ETag:etag,
+        };
+        if(req.headers['if-none-match']?.split(',').map(value=>value.trim()).some(value=>value===etag || value==='*')) {
+          res.writeHead(304,headers);res.end();return;
+        }
+        res.writeHead(200,{...headers,'Content-Length':info.size});
+        await pipeline(createReadStream(path),res);return;
+      }
+      send(404, { error: '没有这个入口' });
+    } catch (error) {
+      if(res.headersSent) { res.destroy();return; }
+      send(error instanceof ContinuationError ? error.status : 503, { error: error instanceof ContinuationError ? error.message : '读取失败，请稍后重试', code: error.code });
+    }
+  });
+  return { server, refresh, overview, requirementRefresh, continuation, closeReader: () => requirementReader.close?.() };
+}
+
+async function main() {
+  const store = new Store(join(root, '.local/workbench.sqlite'));
+  const seedPath = join(root, 'data/requirements.json');
+  if (!store.list().length && existsSync(seedPath)) store.import(JSON.parse(await readFile(seedPath, 'utf8')));
+  const app = createWorkbench({ store });
+  const port = Number(process.env.WORKBENCH_PORT || 4318);
+  app.server.listen(port, '127.0.0.1', () => {
+    console.log(`迭代工作台 http://127.0.0.1:${port}`);
+  });
+  const close = async () => { await app.closeReader(); app.server.close(() => { store.close(); process.exit(0); }); };
+  process.on('SIGINT', close);
+  process.on('SIGTERM', close);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

@@ -1,0 +1,12 @@
+{
+  "dateBasis": "requirement-iteration",
+  "pathPattern": "云盘/我的文件夹/日常需求/{iterationDate}/{requirementTitle}",
+  "documentTitlePattern": "{requirementTitle}-{purpose}",
+  "createConcreteDocumentsFolder": false,
+  "root": {
+    "name": "日常需求",
+    "token": "",
+    "url": ""
+  },
+  "iterations": {}
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="蔡敏的迭代工作台：查看需求进度、交付依据和代码分支，在原会话继续推进。"><meta name="robots" content="noindex, nofollow">
+  <title>迭代工作台 · 蔡敏</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/glass.css"><script src="/app.js" type="module"></script>
+</head>
+<body data-scene="island">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <div class="app-frame">
+  <aside class="sidebar">
+    <a class="brand" href="#overview"><img src="/favicon.svg" alt=""><span>迭代工作台<small>每一步，都有迹可循</small></span></a>
+    <div class="workspace"><span class="workspace-icon">CM</span><div>蔡敏的工作空间<small>仅当前 Mac · 本地运行</small></div><span class="live-dot"></span></div>
+    <p class="nav-label">工作空间</p>
+    <nav aria-label="主导航">
+      <button data-view="overview" class="nav-item active"><svg class="icon nav-icon" aria-hidden="true"><use href="/icons.svg#squares-four"></use></svg>需求总览<span id="nav-count" class="nav-count">—</span></button>
+      <button data-view="workflow" class="nav-item"><svg class="icon nav-icon" aria-hidden="true"><use href="/icons.svg#path"></use></svg>交付流程</button>
+      <button data-view="connections" class="nav-item"><svg class="icon nav-icon" aria-hidden="true"><use href="/icons.svg#plugs-connected"></use></svg>连接状态<span class="nav-dot"></span></button>
+    </nav>
+    <div class="sidebar-note"><svg class="icon note-symbol" aria-hidden="true"><use href="/icons.svg#terminal-window"></use></svg><strong>一个需求，一个会话</strong><p>回到原会话讨论，<br>在这里查看进度与依据。</p></div>
+    <div class="sidebar-bottom"><span class="avatar">蔡</span><div>蔡敏<small id="clock">—</small></div><span class="local-pill">LOCAL</span></div>
+  </aside>
+  <div class="shell">
+    <header class="topbar"><div class="breadcrumb">工作空间<span>/</span><b id="breadcrumb">需求总览</b></div><div class="top-meta"><label for="client-select">接入客户端</label><select id="client-select" aria-label="选择接入客户端"><option value="codex">Codex</option><option value="antigravity">Antigravity</option><option value="qoder">Qoder</option></select><span class="top-divider"></span><span class="local-indicator"></span>本地工作台</div></header>
+    <main id="main" tabindex="-1">
+      <div class="page-heading"><div><p class="eyebrow">蔡敏的工作空间</p><h1 id="page-title">需求总览</h1><p id="page-description" class="muted">查看进度与阻塞，回到原会话继续交付。</p></div><div class="heading-actions"><button id="export" class="button tertiary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#download-simple"></use></svg>导出进度</button><button id="refresh" class="button secondary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plugs-connected"></use></svg>检查连接</button><button id="refresh-requirements" class="button primary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrows-clockwise"></use></svg>刷新需求</button></div></div>
+      <div id="error" class="error-banner" role="alert" hidden></div>
+      <div id="refresh-status" class="refresh-status" role="status" aria-live="polite" hidden></div>
+      <section id="activity-monitor" class="activity-monitor" aria-label="客户端实时执行状态"><div class="activity-monitor-heading"><strong id="activity-heading">正在读取客户端活动…</strong><span id="activity-checked"></span></div><div id="activity-sessions" class="activity-sessions"></div><div id="activity-global-progress" class="execution-bar" role="progressbar" aria-label="原会话正在执行，当前回合进度未知" aria-valuetext="正在执行" hidden><span></span></div><p id="activity-note">动态条表示原会话正在执行，步骤完成比例按实际依据更新。</p></section>
+      <section id="overview-view" aria-label="需求总览">
+        <section class="overview-hero" aria-label="本期迭代与场景背景">
+          <div class="stage-floor" aria-hidden="true"></div>
+          <div class="hero-scenery" aria-hidden="true"></div>
+          <div class="scene-controls" aria-label="背景设置">
+            <details id="scene-picker" class="scene-picker"><summary aria-label="选择工作台背景"><span class="scene-swatch" aria-hidden="true"></span><span id="scene-current">暮色海岛</span></summary><div id="scene-options" class="scene-options" role="group" aria-label="可选背景"></div></details>
+            <button id="scene-next" class="scene-control" aria-label="切换到下一张背景" title="下一张背景"><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrows-clockwise"></use></svg></button>
+            <button id="scene-auto" class="scene-control" aria-pressed="false" title="开启后每45秒轮换，查看详情或离开页面时暂停"><svg class="icon" aria-hidden="true"><use href="/icons.svg#clock"></use></svg><span>自动轮换</span></button>
+          </div>
+          <section class="iteration-summary" aria-label="本期总体进度">
+          <div class="iteration-context"><span class="iteration-badge"><span class="live-dot"></span>当前迭代</span><h2>20261109 <span>交付进度</span></h2><p>蔡敏 <span>·</span> PC 网页 <span>·</span> <span id="linked-count">—</span> 个原会话已关联</p></div>
+          <div class="iteration-progress"><div class="overall-numbers"><span id="overall-caption">正在读取进度</span><strong id="overall-percent">—</strong></div><progress id="overall-progress" max="100" value="0" aria-label="本期已确认步骤完成比例"></progress><p>按已完成步骤计算 · 测试完成后由你发起上线</p></div>
+        </section>
+        <section class="scene-next-panel" aria-label="接下来可推进的需求"><div class="scene-panel-heading"><h3>接下来</h3><span>查看需求 ↗</span></div><div id="next-actions"></div></section>
+        <section class="connection-mini scene-connection"><div><span class="mini-dot"></span><strong>连接状态</strong></div><p id="connection-summary">尚未检查，点击“检查连接”更新。</p><button class="text-button" data-go="connections">查看连接 <span>→</span></button></section>
+        <div class="stats" id="stats" aria-busy="true"><div class="skeleton stat-skeleton"></div><div class="skeleton stat-skeleton"></div><div class="skeleton stat-skeleton"></div><div class="skeleton stat-skeleton"></div></div>
+        </section>
+        <div class="content-grid"><section class="requirements-panel"><div class="section-heading"><div><h2>我的需求<span id="result-count"></span></h2><p>进度按完成依据更新，点击需求查看步骤与记录。</p></div><span class="snapshot-tag" id="snapshot-tag">本期需求</span></div>
+          <div class="toolbar"><div class="filters" role="group" aria-label="筛选需求"><button class="filter active" data-filter="all" aria-pressed="true">全部</button><button class="filter" data-filter="testing" aria-pressed="false">PC 验证</button><button class="filter" data-filter="waiting" aria-pressed="false">待推进</button><button class="filter" data-filter="completed" aria-pressed="false">已完成</button><button class="filter" data-filter="unverified" aria-pressed="false">待核对</button></div><label class="search"><svg class="icon" aria-hidden="true"><use href="/icons.svg#magnifying-glass"></use></svg><input id="search" type="search" placeholder="搜索需求、编号或代码库" aria-label="搜索需求或编号"></label></div>
+          <div id="requirements" class="requirements" aria-busy="true"><div class="skeleton card-skeleton"></div><div class="skeleton card-skeleton"></div></div>
+          <div id="empty" class="empty" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#magnifying-glass"></use></svg><strong>没有找到相关需求</strong><p>换一个关键词，或查看全部需求。</p><button class="button secondary" id="clear-search">查看全部</button></div>
+          <div class="list-footer"><span class="tiny-dot"></span><span id="source-time">正在读取本地记录</span><span class="footer-help" title="Google Chrome：全部需求，后端负责人蔡敏，规划迭代 SOM-20261109；未显示已终止数据。点击“刷新需求”重新读取，保留已有进度。">全部需求 · SOM-20261109 ⓘ</span></div>
+        </section></div>
+      </section>
+      <section id="workflow-view" class="view" hidden><div class="workflow-intro"><span class="iteration-badge">11 步</span><h2>从读懂需求，到测试完成</h2><p>平台保留执行记录，原会话承接讨论。只有带依据的步骤才会记为完成。</p><div class="workflow-architecture" aria-label="流程分工"><div><strong>工作流</strong><span>安排步骤、保存进度</span></div><span aria-hidden="true">→</span><div><strong>原会话 Agent</strong><span>讨论、判断、执行</span></div><span aria-hidden="true">→</span><div><strong>Skill</strong><span>固定每一步的做法</span></div></div><p class="workflow-definition-note">先澄清并生成文档，再逐步讲解并等你确认；确认完连续推进到第8步，前端就绪后继续。</p></div><section class="workflow-intro"><h2>代码提交备注</h2><p><code>需求名称 -本次操作 - 【本次修改范围】</code></p><p>示例：仓店品关系查询 &amp; 自动统配商品查询 二期 -init - 【自测bug修复】</p><p class="workflow-definition-note">名称取当前需求，操作与范围取本次实际改动；初始化、审查修复和测试修复均适用。</p></section><div id="workflow" class="workflow-grid"></div><div class="release-note"><span>◉</span><div><strong>停在测试完成，等待你发起上线。</strong><p>正式发布和平台要求的人工审批仍按现有流程执行。</p></div></div></section>
+      <section id="connections-view" class="view" hidden><div class="connections-banner"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plugs-connected"></use></svg><div><h2>查看每项连接的验证依据</h2><p>分别展示历史读取、当前会话执行、页面操作和持续同步的验证结果。</p></div></div><div id="connections" class="connections-grid"></div><p class="connection-checked" id="connection-checked"></p></section>
+      <footer class="page-footer"><span>迭代工作台 <b>·</b> v0.1</span><span>进度保存在本机 · 执行沿用原会话</span></footer>
+    </main>
+  </div>
+  </div>
+  <dialog id="detail" aria-labelledby="detail-title"><div class="detail-header"><span class="eyebrow" id="detail-number"></span><button class="icon-button" id="close-detail" aria-label="关闭详情"><svg class="icon" aria-hidden="true"><use href="/icons.svg#x"></use></svg></button></div><div id="detail-content"></div></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
