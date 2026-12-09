@@ -1380,11 +1380,35 @@ struct OcrReviewPacket: Codable, Equatable {
     let summary: String
 }
 
+struct SelfUpdateStatus: Codable, Equatable {
+    let status: String
+    let step: String?
+    let message: String?
+    let fromCommit: String?
+    let toCommit: String?
+    let pid: Int?
+    let startedAt: String?
+    let finishedAt: String?
+    let rebuiltApp: Bool?
+    let restartedAgent: Bool?
+    let updatedDeps: Bool?
+    let logPath: String?
+}
+
+struct SelfUpdateStartResponse: Codable {
+    let accepted: Bool?
+    let alreadyRunning: Bool?
+    let upToDate: Bool?
+    let message: String?
+    let status: SelfUpdateStatus?
+}
+
 struct BridgeSnapshot: Codable {
     let activeClient: String?
     let clients: [ClientStatus]?
     let testToken: TestTokenSummary?
     let ocr: OcrRuntimeStatus?
+    let selfUpdate: SelfUpdateStatus?
     let activity: ActivitySnapshot
     let requirementRefresh: RefreshSnapshot
     let continuations: [String: ContinueReceipt?]

@@ -268,6 +268,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     var preflightErrors: [String: String] = [:]
     var expandedPreflightDirty = Set<String>()
     var ocrStatus: OcrRuntimeStatus?
+    var selfUpdateStatus: SelfUpdateStatus?
+    var updatingWorkbench = false
+    var selfUpdatePollTimer: Timer?
+    var lastNotifiedUpdateFinishedAt: String?
     var reviewPackets: [String: OcrReviewPacket] = [:]
     var preparingReview = Set<String>()
     var reviewErrors: [String: String] = [:]
@@ -349,6 +353,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     let back = ActionButton("‹ 返回") {}
     let more = ActionButton("•••") {}
     let workingPill = ActionButton("0 工作中") {}
+    let updateWorkbenchButton = ActionButton("一键更新") {}
     let releaseOverviewButton = ActionButton("发版总览") {}
     let headingTitle = text("迭代工作台", size: 18, weight: .semibold, color: PanelStyle.ink)
 
@@ -513,8 +518,11 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let refreshButton = ActionButton("刷新需求") { [weak self] in self?.syncRequirements() }
         refreshButton.chip(PanelStyle.blue, selected: false)
         refreshButton.toolTip = "从已登录 Chrome 同步当前迭代需求"
+        updateWorkbenchButton.chip(PanelStyle.teal, selected: false)
+        updateWorkbenchButton.toolTip = "手动拉取最新工作台代码，按需热重启或重编菜单栏应用"
+        updateWorkbenchButton.handler = { [weak self] in self?.triggerSelfUpdate(force: false) }
 
-        // Top Bar Row 1: Brand + Iteration + Working Pill + Summary + Refresh + More
+        // Top Bar Row 1: Brand + Iteration + Working Pill + Summary + Update + Refresh + More
         let heading = stack([
             symbol("square.stack.3d.up.fill", color: PanelStyle.blue, size: 22),
             headingTitle,
@@ -522,6 +530,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             workingPill,
             summary,
             spacer(),
+            updateWorkbenchButton,
             refreshButton,
             more,
         ], horizontal: true, spacing: 8)
@@ -747,6 +756,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 }
                 if let clients = snapshot.clients { self.clientStatuses = clients }
                 if let ocr = snapshot.ocr { self.ocrStatus = ocr }
+                if let update = snapshot.selfUpdate { self.applySelfUpdateStatus(update, fromPoll: false) }
                 if let tokenSummary = snapshot.testToken {
                     self.testTokenSummary = tokenSummary
                     self.updateTestTokenUI()
@@ -2787,6 +2797,8 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let autoComposeTitle = AXIsProcessTrusted() ? "自动新建会话并预填（已生效）" : "授权自动新建会话并预填（未生效）…"
         for (title, action) in [
             ("同步飞书需求", #selector(syncRequirements)),
+            ("一键更新工作台", #selector(runManualSelfUpdate)),
+            ("强制重编并更新工作台", #selector(runForceSelfUpdate)),
             ("网关使用记录 ↗", #selector(openGatewayUsage)),
             ("检查连接（\(activeClient.displayName)）", #selector(checkClient)),
             (autoComposeTitle, #selector(toggleAutoComposePermission)),
@@ -2803,6 +2815,112 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     @objc func syncRequirements() {
         refresh(includeBridge: true)
         performBridgeAction("refreshRequirements", success: "正在读取 Chrome 中已筛选的需求列表…")
+    }
+    @objc func runManualSelfUpdate() { triggerSelfUpdate(force: false) }
+    @objc func runForceSelfUpdate() { triggerSelfUpdate(force: true) }
+
+    private func updateSelfUpdateButtonUI() {
+        let running = updatingWorkbench || selfUpdateStatus?.status == "running"
+        updateWorkbenchButton.title = running ? "更新中…" : "一键更新"
+        updateWorkbenchButton.isEnabled = !running
+        updateWorkbenchButton.chip(running ? PanelStyle.amber : PanelStyle.teal, selected: running)
+        updateWorkbenchButton.invalidateIntrinsicContentSize()
+    }
+
+    private func readLocalSelfUpdateStatus() -> SelfUpdateStatus? {
+        let path = configuration.workspace + "/.local/menu-bar/update-status.json"
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return try? JSONDecoder().decode(SelfUpdateStatus.self, from: data)
+    }
+
+    private func startSelfUpdatePolling() {
+        selfUpdatePollTimer?.invalidate()
+        selfUpdatePollTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let local = self.readLocalSelfUpdateStatus() {
+                    self.applySelfUpdateStatus(local, fromPoll: true)
+                }
+            }
+        }
+    }
+
+    private func applySelfUpdateStatus(_ status: SelfUpdateStatus, fromPoll: Bool) {
+        selfUpdateStatus = status
+        if status.status == "running" {
+            updatingWorkbench = true
+            updateSelfUpdateButtonUI()
+            if let msg = status.message, !msg.isEmpty { showNotice(msg) }
+            if selfUpdatePollTimer == nil { startSelfUpdatePolling() }
+            return
+        }
+        let wasUpdating = updatingWorkbench
+        updatingWorkbench = false
+        selfUpdatePollTimer?.invalidate()
+        selfUpdatePollTimer = nil
+        updateSelfUpdateButtonUI()
+
+        guard let finishedAt = status.finishedAt, finishedAt != lastNotifiedUpdateFinishedAt else { return }
+        let isRecent: Bool = {
+            let parser = ISO8601DateFormatter()
+            parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let plain = ISO8601DateFormatter()
+            guard let date = parser.date(from: finishedAt) ?? plain.date(from: finishedAt) else { return false }
+            return Date().timeIntervalSince(date) <= 90
+        }()
+        guard fromPoll || wasUpdating || isRecent else {
+            lastNotifiedUpdateFinishedAt = finishedAt
+            return
+        }
+        lastNotifiedUpdateFinishedAt = finishedAt
+        let msg = status.message ?? (status.status == "succeeded" ? "工作台已更新至最新版本。" : "工作台更新未完成。")
+        let isWarn = status.status == "failed"
+        showNotice(msg, warning: isWarn)
+        if status.status == "succeeded" {
+            FloatingToast.show(msg, duration: 3.2)
+            refresh(includeBridge: true, allowBridgeRecovery: true)
+        }
+    }
+
+    func triggerSelfUpdate(force: Bool = false) {
+        guard !updatingWorkbench else { return }
+        updatingWorkbench = true
+        updateSelfUpdateButtonUI()
+        showNotice(force ? "正在启动强制重编与更新工作台…" : "正在拉取最新代码并更新工作台…")
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> SelfUpdateStartResponse in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("runSelfUpdate", fields: ["force": force])
+                return try JSONDecoder().decode(SelfUpdateStartResponse.self, from: data)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let resp):
+                    if resp.upToDate == true {
+                        self.updatingWorkbench = false
+                        self.updateSelfUpdateButtonUI()
+                        self.showNotice(resp.message ?? "当前已是最新版本，无需更新。")
+                    } else if resp.accepted == true || resp.alreadyRunning == true {
+                        if let st = resp.status {
+                            self.selfUpdateStatus = st
+                            if let finished = st.finishedAt { self.lastNotifiedUpdateFinishedAt = finished }
+                        }
+                        self.showNotice(resp.message ?? "正在后台更新工作台，完成后将自动重启…")
+                        self.startSelfUpdatePolling()
+                    } else {
+                        self.updatingWorkbench = false
+                        self.updateSelfUpdateButtonUI()
+                        self.showNotice(resp.message ?? "未启动更新。", warning: true)
+                    }
+                case .failure(let error):
+                    self.updatingWorkbench = false
+                    self.updateSelfUpdateButtonUI()
+                    self.showNotice("一键更新失败：\(error.localizedDescription)", warning: true)
+                }
+            }
+        }
     }
     @objc func openGatewayUsage() {
         let profilePath = URL(fileURLWithPath: configuration.workspace).appendingPathComponent(".local/profile.json").path
