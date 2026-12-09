@@ -223,7 +223,7 @@ if (-not $SkipLaunch) {
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
     "-File", (Join-Path $TargetDir "scripts\start-windows.ps1")
   ) -WorkingDirectory $TargetDir
-  Ok "已启动 Windows 系统托盘与工作台窗口（http://127.0.0.1:4318）"
+  Ok "已启动 Windows 系统托盘与双栏插件工作台窗口（http://127.0.0.1:4318/panel）"
 }
 
 Write-Host "`n============================================================" -ForegroundColor Green

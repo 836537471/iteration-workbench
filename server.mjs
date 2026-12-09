@@ -20,10 +20,16 @@ import { readSelfUpdateStatus, startSelfUpdate } from './lib/self-update.mjs';
 import { buildReleaseSummary } from './lib/release-ops.mjs';
 import { getReleaseDoc } from './lib/release-doc.mjs';
 import { getReleaseMonitor, setupIterationReleaseMonitor, toggleIterationReleaseMonitor } from './lib/release-monitor.mjs';
+import { createMenuBridge } from './lib/menubar-bridge.mjs';
+import { TokenUsageReader } from './lib/token-usage.mjs';
+import { GATEWAY_ORIGIN, GatewayUsageClient } from './lib/gateway-usage.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/panel', ['panel.html', 'text/html; charset=utf-8']],
+  ['/panel.css', ['panel.css', 'text/css; charset=utf-8']],
+  ['/panel.js', ['panel.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/glass.css', ['glass.css', 'text/css; charset=utf-8']],
@@ -36,12 +42,28 @@ const files = new Map([
   ['/fonts/geist-latin.woff2', ['fonts/geist-latin.woff2', 'font/woff2']],
 ]);
 
-export function createWorkbench({ store, probe = checkConnections, requirementReader = new ChromeRequirementReader(), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients, reviewPreparer = prepareRequirementReview, ocrProber = probeOcrRuntime, updateStarter = startSelfUpdate, updateStatusReader = readSelfUpdateStatus, releaseMonitorSetup = setupIterationReleaseMonitor, releaseMonitorToggle = toggleIterationReleaseMonitor }) {
+export function createWorkbench({ store, probe = checkConnections, requirementReader = new ChromeRequirementReader(), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients, reviewPreparer = prepareRequirementReview, ocrProber = probeOcrRuntime, updateStarter = startSelfUpdate, updateStatusReader = readSelfUpdateStatus, releaseMonitorSetup = setupIterationReleaseMonitor, releaseMonitorToggle = toggleIterationReleaseMonitor, usageReader = undefined }) {
   let connections = [];
   let checkedAt = null;
   let inFlight;
-  const requirementRefresh = new RequirementRefresh(store, requirementReader);
-  const continuation = new Continuation(store, bridge, { activityReader });
+  const menuBridge = createMenuBridge({
+    store,
+    bridge,
+    requirementReader,
+    activityReader,
+    usageReader,
+    preflightReader,
+    clientProber,
+    reviewPreparer,
+    ocrProber,
+    updateStarter,
+    updateStatusReader,
+    releaseMonitorSetup,
+    releaseMonitorToggle,
+    testTokenPath: join(root, '.local/test-token.json'),
+  });
+  const requirementRefresh = menuBridge.refresh;
+  const continuation = menuBridge.continuation;
   async function refresh() {
     if (inFlight) return inFlight;
     inFlight = (async () => {
@@ -74,6 +96,24 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
     };
     try {
       if (req.method === 'GET' && url.pathname === '/api/overview') { send(200, overview()); return; }
+      if (req.method === 'GET' && url.pathname === '/api/panel/snapshot') {
+        send(200, { ok: true, result: { ...menuBridge.snapshot(), steps: STEPS, platform: process.platform } });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/panel/action') {
+        if (req.headers.origin !== `http://${host}`) { send(403, { ok: false, error: '请求来源不匹配' }); return; }
+        if (!req.headers['content-type']?.startsWith('application/json')) { send(415, { ok: false, error: '需要 JSON 请求' }); return; }
+        let body = '';
+        for await (const chunk of req) { body += chunk; if (body.length > 32768) { send(413, { ok: false, error: '请求过大' }); return; } }
+        let input;
+        try { input = JSON.parse(body); } catch { send(400, { ok: false, error: '请求内容不合法' }); return; }
+        if (!input || typeof input !== 'object' || typeof input.action !== 'string') {
+          send(400, { ok: false, error: '缺少 action 参数' }); return;
+        }
+        const dispatched = await menuBridge.dispatch({ ...input, token: menuBridge.token });
+        send(dispatched.ok ? 200 : 400, dispatched);
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/activity') { send(200, activityReader.read(store.list(), store.getClient())); return; }
       if (req.method === 'POST' && url.pathname === '/api/client') {
         if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
@@ -203,19 +243,30 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
       send(error instanceof ContinuationError ? error.status : 503, { error: error instanceof ContinuationError ? error.message : '读取失败，请稍后重试', code: error.code });
     }
   });
-  return { server, refresh, overview, requirementRefresh, continuation, closeReader: () => requirementReader.close?.() };
+  return { server, refresh, overview, requirementRefresh, continuation, menuBridge, closeReader: () => requirementReader.close?.() };
 }
 
 async function main() {
   const store = new Store(join(root, '.local/workbench.sqlite'));
   const seedPath = join(root, 'data/requirements.json');
   if (!store.list().length && existsSync(seedPath)) store.import(JSON.parse(await readFile(seedPath, 'utf8')));
-  const app = createWorkbench({ store });
+  const usageDir = join(root, '.local/menu-bar');
+  const usageReader = new TokenUsageReader({ directory: usageDir, gatewayClient: GATEWAY_ORIGIN ? new GatewayUsageClient() : undefined });
+  const app = createWorkbench({ store, usageReader });
+  usageReader.start(() => store.list());
+  const draftTimer = setInterval(() => { app.menuBridge.drafts.sync().catch(() => {}); }, 15000);
+  draftTimer.unref();
+  void app.menuBridge.drafts.sync();
   const port = Number(process.env.WORKBENCH_PORT || 4318);
   app.server.listen(port, '127.0.0.1', () => {
-    console.log(`迭代工作台 http://127.0.0.1:${port}`);
+    console.log(`迭代工作台 http://127.0.0.1:${port}/panel`);
   });
-  const close = async () => { await app.closeReader(); app.server.close(() => { store.close(); process.exit(0); }); };
+  const close = async () => {
+    clearInterval(draftTimer);
+    await usageReader.close().catch(() => {});
+    await app.closeReader();
+    app.server.close(() => { store.close(); process.exit(0); });
+  };
   process.on('SIGINT', close);
   process.on('SIGTERM', close);
 }

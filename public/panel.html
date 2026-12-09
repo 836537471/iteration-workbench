@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>迭代工作台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" type="module"></script>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+  <div class="panel-shell">
+    <header class="top-header">
+      <div class="header-row-1">
+        <div class="brand-group">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg>
+          </span>
+          <h1 class="brand-title">迭代工作台</h1>
+          <select id="iteration-select" class="iter-select" aria-label="选择迭代"></select>
+          <button id="working-pill" class="chip-btn neutral" type="button">0 工作中</button>
+          <span id="header-summary" class="header-summary">正在读取进度…</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-self-update" class="chip-btn teal" type="button" title="拉取最新工作台代码并热重启">一键更新</button>
+          <button id="btn-refresh" class="chip-btn blue" type="button" title="从已登录 Chrome 同步当前迭代需求">刷新需求</button>
+          <div class="more-wrap">
+            <button id="btn-more" class="icon-pill" type="button" aria-label="更多操作">•••</button>
+            <div id="more-menu" class="dropdown-menu" hidden>
+              <button type="button" data-menu="sync">同步飞书需求</button>
+              <button type="button" data-menu="update">一键更新工作台</button>
+              <button type="button" data-menu="update-force">强制更新并重启服务</button>
+              <button type="button" data-menu="check-client">检查当前客户端连接</button>
+              <hr>
+              <div id="menu-ocr-status" class="menu-status">OCR × Qoder 审查：检测中…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="command-strip glass-card">
+        <div class="strip-left">
+          <span class="strip-label">客户端</span>
+          <div id="client-segment" class="segment-group" role="group" aria-label="选择接入客户端">
+            <button type="button" data-client="codex">Codex</button>
+            <button type="button" data-client="antigravity">Antigravity</button>
+            <button type="button" data-client="qoder">Qoder</button>
+          </div>
+        </div>
+        <span class="v-sep" aria-hidden="true"></span>
+        <div class="strip-right">
+          <span class="token-key-icon" aria-hidden="true">🔑</span>
+          <span class="strip-label">测试 Token</span>
+          <input id="test-token-input" class="token-input" type="password" autocomplete="off" placeholder="粘贴测试环境 Token 后点保存">
+          <button id="btn-token-save" class="chip-btn teal" type="button">保存</button>
+          <button id="btn-token-clear" class="chip-btn neutral" type="button">清空</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="notice-bar" class="notice-bar" hidden></div>
+
+    <main class="split-body">
+      <section class="left-pane" aria-label="工作任务">
+        <div class="pane-head">
+          <div class="pane-title">
+            <span class="pane-icon blue">☰</span>
+            <span>工作任务</span>
+          </div>
+          <div id="list-filter-segment" class="segment-group compact" role="group" aria-label="需求状态筛选">
+            <button type="button" data-list-filter="pending" class="active">待推进</button>
+            <button type="button" data-list-filter="all">全部</button>
+            <button type="button" data-list-filter="removed">已移出</button>
+          </div>
+        </div>
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input id="search-input" type="search" placeholder="搜索需求、编号或代码库" aria-label="搜索需求">
+        </div>
+        <div id="left-scroll" class="pane-scroll"></div>
+      </section>
+
+      <div class="split-divider" aria-hidden="true"></div>
+
+      <section class="right-pane" aria-label="发版总览与需求详情">
+        <div class="pane-head">
+          <div id="right-tab-segment" class="segment-group" role="group" aria-label="右侧视角切换">
+            <button type="button" data-right-tab="release" class="active">发版总览</button>
+            <button type="button" data-right-tab="detail">需求详情</button>
+            <button type="button" data-right-tab="schedule">自动排期</button>
+          </div>
+          <span id="right-meta" class="right-meta"></span>
+        </div>
+        <div id="right-scroll" class="pane-scroll"></div>
+      </section>
+    </main>
+
+    <footer class="bottom-footer">
+      <span id="footer-status">飞书核验 — · 本地更新 —</span>
+      <span id="footer-hint" class="footer-hint">本地插件工作台</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="floating-toast" hidden></div>
+</body>
+</html>

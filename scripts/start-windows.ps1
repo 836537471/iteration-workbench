@@ -17,11 +17,12 @@ $WebLog = Join-Path $StatusDir "web.log"
 $WebErr = Join-Path $StatusDir "web.err.log"
 New-Item -ItemType Directory -Path $StatusDir -Force | Out-Null
 
-$WorkbenchUrl = "http://127.0.0.1:$Port"
+$BaseUrl = "http://127.0.0.1:$Port"
+$WorkbenchUrl = "$BaseUrl/panel"
 
 function Test-ServerReady {
   try {
-    $resp = Invoke-WebRequest -UseBasicParsing -Uri "$WorkbenchUrl/api/overview" -TimeoutSec 2
+    $resp = Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/api/panel/snapshot" -TimeoutSec 2
     return $resp.StatusCode -eq 200
   } catch {
     return $false
@@ -50,7 +51,7 @@ function Open-WorkbenchWindow {
   )
   foreach ($browser in $appBrowsers) {
     if ($browser -and (Test-Path $browser)) {
-      Start-Process -FilePath $browser -ArgumentList @("--app=$WorkbenchUrl", "--window-size=1180,820")
+      Start-Process -FilePath $browser -ArgumentList @("--app=$WorkbenchUrl", "--window-size=1120,820")
       return
     }
   }

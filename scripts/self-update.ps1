@@ -31,7 +31,7 @@ $ServerPidFile = Join-Path $StatusDir "server.pid"
 New-Item -ItemType Directory -Path $StatusDir -Force | Out-Null
 
 $StartedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-$FromCommit = (& git rev-parse --short HEAD 2>$null | Out-String).Trim()
+$FromCommit = (& $GitBin rev-parse --short HEAD 2>$null | Out-String).Trim()
 $ToCommit = $FromCommit
 $UpdatedDeps = $false
 $RestartedAgent = $false
@@ -90,7 +90,7 @@ try {
   Write-Log "================ 开始 Windows 一键更新工作台 ================"
   Write-UpdateStatus "running" "fetch" "正在从远端拉取最新提交信息…"
 
-  $dirty = (& git status --porcelain | Out-String).Trim()
+  $dirty = (& $GitBin status --porcelain | Out-String).Trim()
   if ($dirty) {
     Write-Log "检测到未提交本地修改，取消更新。"
     Write-UpdateStatus "failed" "dirty" "检测到工作台仓库有未提交的本地修改，已取消自动更新（请先提交或暂存后再试）。" ((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))
@@ -166,6 +166,16 @@ try {
   $summary = "已升级至最新版（$FromCommit → $ToCommit），本地工作台服务已热重启生效。"
   Write-UpdateStatus "succeeded" "done" $summary $finishedAt
   Write-Log "完成：$summary"
+
+  if ($changedFiles -contains "scripts/start-windows.ps1" -or $changedFiles -contains "public/panel.html") {
+    $startScript = Join-Path $ProjectDir "scripts\start-windows.ps1"
+    if (Test-Path $startScript) {
+      Start-Process -FilePath "powershell.exe" -ArgumentList @(
+        "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+        "-File", $startScript, "-NoTray"
+      ) -WorkingDirectory $ProjectDir
+    }
+  }
 } catch {
   $errMsg = $_.Exception.Message
   Write-Log "更新失败：$errMsg"

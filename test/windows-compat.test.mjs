@@ -138,6 +138,60 @@ test('cross-platform web server exposes self-update, release-summary, and OCR re
     const rel = await fetch(`${base}/api/release-summary?version=all`);
     assert.equal(rel.status, 200);
     assert.equal((await rel.json()).totalRequirements, 1);
+
+    // Plugin-style dual-pane panel assets & bridge API (/panel, /api/panel/*)
+    const panelHtml = await fetch(`${base}/panel`);
+    assert.equal(panelHtml.status, 200);
+    assert.match(panelHtml.headers.get('content-type') || '', /text\/html/);
+    assert.match(panelHtml.headers.get('content-security-policy') || '', /style-src 'self'/);
+    const htmlBody = await panelHtml.text();
+    assert.ok(htmlBody.includes('panel.css') && htmlBody.includes('panel.js'));
+
+    const panelCss = await fetch(`${base}/panel.css`);
+    assert.equal(panelCss.status, 200);
+    assert.match(panelCss.headers.get('content-type') || '', /text\/css/);
+
+    const panelJs = await fetch(`${base}/panel.js`);
+    assert.equal(panelJs.status, 200);
+    const jsBody = await panelJs.text();
+    assert.equal(/style="/.test(jsBody), false, 'panel.js must not embed inline style="..." under strict CSP');
+
+    const snap = await fetch(`${base}/api/panel/snapshot`).then((r) => r.json());
+    assert.equal(snap.ok, true);
+    assert.equal(snap.result.platform, process.platform);
+    assert.ok(Array.isArray(snap.result.steps) && snap.result.steps.length >= 14);
+    assert.equal(snap.result.items.length, 1);
+
+    const panelBlocked = await fetch(`${base}/api/panel/action`, {
+      method: 'POST',
+      headers: { Origin: 'http://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'setClient', client: 'qoder' }),
+    });
+    assert.equal(panelBlocked.status, 403);
+
+    const panelClient = await fetch(`${base}/api/panel/action`, {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'setClient', client: 'qoder' }),
+    }).then((r) => r.json());
+    assert.equal(panelClient.ok, true);
+    assert.equal(panelClient.result.activeClient, 'qoder');
+
+    const panelRelease = await fetch(`${base}/api/panel/action`, {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'releaseSummary', version: 'all' }),
+    }).then((r) => r.json());
+    assert.equal(panelRelease.ok, true);
+    assert.equal(panelRelease.result.totalRequirements, 1);
+
+    const panelUpdate = await fetch(`${base}/api/panel/action`, {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'runSelfUpdate', force: false }),
+    }).then((r) => r.json());
+    assert.equal(panelUpdate.ok, true);
+    assert.equal(panelUpdate.result.accepted, true);
   } finally {
     app.server.close();
     store.close();
