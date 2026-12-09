@@ -6,6 +6,20 @@ param(
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue } catch {}
+$npmGlobalDir = Join-Path $env:APPDATA "npm"
+if ($npmGlobalDir -and ($env:PATH -notlike "*$npmGlobalDir*")) { $env:PATH = "$npmGlobalDir;$env:PATH" }
+
+function Resolve-Cmd([string]$Name) {
+  foreach ($candidate in @("$Name.cmd", "$Name.exe", $Name)) {
+    $cmd = Get-Command $candidate -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { return $cmd.Source }
+  }
+  return $Name
+}
+
+$GitBin = Resolve-Cmd "git"
+$NpmBin = Resolve-Cmd "npm"
 
 $ProjectDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $ProjectDir
@@ -83,14 +97,18 @@ try {
     exit 0
   }
 
-  & git fetch origin $Branch *>> $LogFile
-  if ($LASTEXITCODE -ne 0) { throw "git fetch origin $Branch 失败" }
+  $prevPref = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  & $GitBin fetch origin $Branch *>> $LogFile
+  $fetchCode = $LASTEXITCODE
+  $ErrorActionPreference = $prevPref
+  if ($fetchCode -ne 0) { throw "git fetch origin $Branch 失败" }
 
-  $oldFull = (& git rev-parse HEAD | Out-String).Trim()
-  $FromCommit = (& git rev-parse --short HEAD | Out-String).Trim()
-  $remoteFull = (& git rev-parse "origin/$Branch" | Out-String).Trim()
-  $ToCommit = (& git rev-parse --short "origin/$Branch" | Out-String).Trim()
-  $behind = [int]((& git rev-list --count "HEAD..origin/$Branch" | Out-String).Trim())
+  $oldFull = (& $GitBin rev-parse HEAD | Out-String).Trim()
+  $FromCommit = (& $GitBin rev-parse --short HEAD | Out-String).Trim()
+  $remoteFull = (& $GitBin rev-parse "origin/$Branch" | Out-String).Trim()
+  $ToCommit = (& $GitBin rev-parse --short "origin/$Branch" | Out-String).Trim()
+  $behind = [int]((& $GitBin rev-list --count "HEAD..origin/$Branch" | Out-String).Trim())
 
   if ($behind -eq 0 -and -not $Force) {
     Write-Log "当前已是最新版本 ($FromCommit)，无需更新。"
@@ -101,25 +119,32 @@ try {
   $changedFiles = @()
   if ($behind -gt 0) {
     Write-UpdateStatus "running" "pull" "正在快进合并 $behind 个新提交（$FromCommit → $ToCommit）…"
-    $changedFiles = @((& git diff --name-only "$oldFull..$remoteFull") -split "`r?`n" | Where-Object { $_ })
-    & git pull --ff-only origin $Branch *>> $LogFile
-    if ($LASTEXITCODE -ne 0) { throw "git pull --ff-only 失败" }
-    $ToCommit = (& git rev-parse --short HEAD | Out-String).Trim()
+    $changedFiles = @((& $GitBin diff --name-only "$oldFull..$remoteFull") -split "`r?`n" | Where-Object { $_ })
+    $ErrorActionPreference = "Continue"
+    & $GitBin pull --ff-only origin $Branch *>> $LogFile
+    $pullCode = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    if ($pullCode -ne 0) { throw "git pull --ff-only 失败" }
+    $ToCommit = (& $GitBin rev-parse --short HEAD | Out-String).Trim()
   }
 
   if ($changedFiles -contains "package.json" -or $changedFiles -contains "package-lock.json") {
     Write-UpdateStatus "running" "deps" "检测到依赖变更，正在同步 npm 依赖…"
-    & npm ci --no-audit --no-fund *>> $LogFile
+    $ErrorActionPreference = "Continue"
+    & $NpmBin ci --no-audit --no-fund *>> $LogFile
     if ($LASTEXITCODE -ne 0) {
-      & npm install --no-audit --no-fund *>> $LogFile
+      & $NpmBin install --no-audit --no-fund *>> $LogFile
     }
+    $ErrorActionPreference = "Stop"
     $UpdatedDeps = $true
   }
 
   # 静默检查补齐 ocr CLI 与 Qoder 委托审查技能（不阻塞主更新）
-  if (-not (Get-Command ocr -ErrorAction SilentlyContinue)) {
+  if (-not (Get-Command ocr.cmd, ocr.exe, ocr -ErrorAction SilentlyContinue)) {
     Write-Log "未检测到 ocr，尝试静默安装 @alibaba-group/open-code-review..."
-    try { & npm install -g @alibaba-group/open-code-review --no-audit --no-fund *>> $LogFile } catch {}
+    $ErrorActionPreference = "Continue"
+    try { & $NpmBin install -g @alibaba-group/open-code-review --no-audit --no-fund *>> $LogFile } catch {}
+    $ErrorActionPreference = "Stop"
   }
   $qoderSkillDir = Join-Path $env:USERPROFILE ".qoder\skills\open-code-review-delegate"
   $qoderSkillFile = Join-Path $qoderSkillDir "SKILL.md"

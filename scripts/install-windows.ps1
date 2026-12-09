@@ -2,13 +2,20 @@
 <#
   迭代工作台（Iteration Workbench）— Windows 10/11 一键安装 / 升级脚本
   用法 1（交互式一键安装 / 升级）：
-    irm https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-windows.ps1 | iex
+    irm "https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-windows.ps1" | iex
   用法 2（免交互传参）：
-    $env:NON_INTERACTIVE="1"; $env:OWNER="张三"; $env:DEPARTMENT="SOM"; $env:WORKSPACE_ROOT="$HOME\workspace"; irm https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-windows.ps1 | iex
+    $env:NON_INTERACTIVE="1"; $env:OWNER="张三"; $env:DEPARTMENT="SOM"; $env:WORKSPACE_ROOT="$HOME\workspace"; irm "https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-windows.ps1" | iex
 #>
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue } catch {}
+
+# 确保全局 npm 目录在当前进程 PATH 中
+$npmGlobalDir = Join-Path $env:APPDATA "npm"
+if ($npmGlobalDir -and ($env:PATH -notlike "*$npmGlobalDir*")) {
+  $env:PATH = "$npmGlobalDir;$env:PATH"
+}
 
 $RepoUrl        = if ($env:WORKBENCH_REPO_URL) { $env:WORKBENCH_REPO_URL } else { "https://github.com/836537471/iteration-workbench.git" }
 $Branch         = if ($env:WORKBENCH_BRANCH) { $env:WORKBENCH_BRANCH } else { "main" }
@@ -27,29 +34,62 @@ function Ok($msg)   { Write-Host "✓ $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "! $msg" -ForegroundColor Yellow }
 function Fail($msg) { Write-Host "✗ $msg" -ForegroundColor Red; exit 1 }
 
+# 优先使用 .cmd / .exe，避免在默认 Restricted 策略下命中 .ps1 包装脚本报错
+function Resolve-Cmd([string]$Name) {
+  foreach ($candidate in @("$Name.cmd", "$Name.exe", $Name)) {
+    $cmd = Get-Command $candidate -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { return $cmd.Source }
+  }
+  return $null
+}
+
+# 安全执行外部命令（防止 PowerShell 5.1 将 git/npm 的 stderr 进度输出误判为终止异常）
+function Invoke-Native([string]$FilePath, [string[]]$Arguments, [switch]$AllowFail) {
+  $prevPref = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $FilePath @Arguments
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevPref
+  }
+  if (-not $AllowFail -and $code -ne 0) {
+    Fail "命令执行失败（退出码 $code）：$FilePath $($Arguments -join ' ')"
+  }
+  return $code
+}
+
 Write-Host "============================================================" -ForegroundColor Magenta
 Write-Host "  迭代工作台（Iteration Workbench）· Windows 一键上手脚本" -ForegroundColor Magenta
 Write-Host "============================================================" -ForegroundColor Magenta
 
 Step "1/6 检查本机运行环境"
 
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+$GitBin = Resolve-Cmd "git"
+if (-not $GitBin) {
   Fail "未检测到 Git，请先安装 Git for Windows (>= 2.41)：winget install Git.Git"
 }
-Ok ("Git " + ((& git --version) -join ""))
+Ok ("Git " + ((& $GitBin --version) -join ""))
 
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+$NodeBin = Resolve-Cmd "node"
+if (-not $NodeBin) {
   Fail "未检测到 Node.js，请先安装 Node 22.13+：winget install OpenJS.NodeJS"
 }
-$nodeVer = (& node -p "process.versions.node").Trim()
+$nodeVer = (& $NodeBin -p "process.versions.node").Trim()
 $parts = $nodeVer.Split(".")
 if ([int]$parts[0] -lt 22 -or ([int]$parts[0] -eq 22 -and [int]$parts[1] -lt 13)) {
   Fail "当前 Node.js 版本为 v$nodeVer，需要 >= 22.13（内置 node:sqlite）。请升级 Node.js。"
 }
 Ok "Node.js v$nodeVer"
 
+$NpmBin = Resolve-Cmd "npm"
+if (-not $NpmBin) {
+  Fail "未检测到 npm（请确认 Node.js 安装完整且 npm.cmd 在 PATH 中）。"
+}
+$NpxBin = Resolve-Cmd "npx"
+
 Step "2/6 确认本地目录与个人配置"
-$gitUserName = (& git config --global user.name 2>$null | Out-String).Trim()
+$gitUserName = (& $GitBin config --global user.name 2>$null | Out-String).Trim()
 $defaultOwner = if ($Owner) { $Owner } elseif ($gitUserName) { $gitUserName } else { "本人" }
 
 if (-not $NonInteractive) {
@@ -77,45 +117,51 @@ Step "3/6 拉取 / 更新迭代工作台代码"
 New-Item -ItemType Directory -Path $WorkspaceRoot -Force | Out-Null
 if (Test-Path (Join-Path $TargetDir ".git")) {
   Ok "检测到已有仓库，尝试 fast-forward 更新：$TargetDir"
-  & git -C $TargetDir fetch origin $Branch
-  $dirty = (& git -C $TargetDir status --porcelain | Out-String).Trim()
+  Invoke-Native $GitBin @("-C", $TargetDir, "fetch", "origin", $Branch) | Out-Null
+  $dirty = (& $GitBin -C $TargetDir status --porcelain | Out-String).Trim()
   if ($dirty) {
     Warn "检测到本地有未提交修改，跳过自动 git pull，沿用当前工作区继续。"
   } else {
-    & git -C $TargetDir pull --ff-only origin $Branch
+    Invoke-Native $GitBin @("-C", $TargetDir, "pull", "--ff-only", "origin", $Branch) | Out-Null
   }
 } elseif (Test-Path $TargetDir) {
   Fail "目录已存在但不是 Git 仓库：$TargetDir"
 } else {
-  & git clone --branch $Branch $RepoUrl $TargetDir
+  Invoke-Native $GitBin @("clone", "--branch", $Branch, $RepoUrl, $TargetDir) | Out-Null
 }
 Ok "代码已就绪：$TargetDir"
 
 Step "4/6 安装依赖并初始化配置"
 Set-Location $TargetDir
 if (Test-Path "package-lock.json") {
-  & npm ci --no-audit --no-fund
+  $ciCode = Invoke-Native $NpmBin @("ci", "--no-audit", "--no-fund") -AllowFail
+  if ($ciCode -ne 0) {
+    Warn "npm ci 未通过，自动回退为 npm install..."
+    Invoke-Native $NpmBin @("install", "--no-audit", "--no-fund") | Out-Null
+  }
 } else {
-  & npm install --no-audit --no-fund
+  Invoke-Native $NpmBin @("install", "--no-audit", "--no-fund") | Out-Null
 }
 
 $setupArgs = @("scripts/setup.mjs", "--yes", "--owner", $Owner, "--department", $Department, "--client", "qoder", "--workspace", $WorkspaceRoot)
 if ($FeishuFolder) { $setupArgs += @("--feishu-folder", $FeishuFolder) }
-& node @setupArgs
+Invoke-Native $NodeBin $setupArgs | Out-Null
 
 Step "5/6 检查并安装 lark-cli、ocr 与 Qoder 配套技能"
 $qoderSkillsDir = Join-Path $HOME ".qoder\skills"
 New-Item -ItemType Directory -Path $qoderSkillsDir -Force | Out-Null
 
 if (-not $SkipLarkCli) {
-  if (-not (Get-Command lark-cli -ErrorAction SilentlyContinue)) {
+  if (-not (Resolve-Cmd "lark-cli")) {
     Ok "正在安装 @larksuite/cli..."
-    try { & npm install -g @larksuite/cli --no-audit --no-fund } catch { Warn "自动安装 @larksuite/cli 未成功，可稍后手动执行：npm install -g @larksuite/cli" }
+    $code = Invoke-Native $NpmBin @("install", "-g", "@larksuite/cli", "--no-audit", "--no-fund") -AllowFail
+    if ($code -ne 0) { Warn "自动安装 @larksuite/cli 未成功，可稍后手动执行：npm.cmd install -g @larksuite/cli" }
   } else {
     Ok "lark-cli 已安装，跳过"
   }
-  if (-not (Test-Path (Join-Path $HOME ".agents\skills\lark-doc"))) {
-    try { & npx --yes skills add larksuite/cli -y -g } catch { Warn "自动拉取飞书技能未成功，可稍后手动执行：npx skills add larksuite/cli -y -g" }
+  if (-not (Test-Path (Join-Path $HOME ".agents\skills\lark-doc")) -and $NpxBin) {
+    $code = Invoke-Native $NpxBin @("--yes", "skills", "add", "larksuite/cli", "-y", "-g") -AllowFail
+    if ($code -ne 0) { Warn "自动拉取飞书技能未成功，可稍后手动执行：npx.cmd skills add larksuite/cli -y -g" }
   }
   foreach ($s in @("lark-doc", "lark-shared")) {
     $src = Join-Path $HOME ".agents\skills\$s"
@@ -128,9 +174,10 @@ if (-not $SkipLarkCli) {
 }
 
 if (-not $SkipOcr) {
-  if (-not (Get-Command ocr -ErrorAction SilentlyContinue)) {
+  if (-not (Resolve-Cmd "ocr")) {
     Ok "正在安装 @alibaba-group/open-code-review (ocr)..."
-    try { & npm install -g @alibaba-group/open-code-review --no-audit --no-fund } catch { Warn "自动安装 ocr 未成功，可稍后手动执行：npm install -g @alibaba-group/open-code-review" }
+    $code = Invoke-Native $NpmBin @("install", "-g", "@alibaba-group/open-code-review", "--no-audit", "--no-fund") -AllowFail
+    if ($code -ne 0) { Warn "自动安装 ocr 未成功，可稍后手动执行：npm.cmd install -g @alibaba-group/open-code-review" }
   } else {
     Ok "ocr CLI 已安装，跳过"
   }
@@ -142,7 +189,7 @@ if (-not $SkipOcr) {
       Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri "https://raw.githubusercontent.com/alibaba/open-code-review/main/skills/open-code-review-delegate/SKILL.md" -OutFile $ocrSkillFile
       Ok "Qoder 委托审查技能已就绪：$ocrSkillDir"
     } catch {
-      Warn "自动下载 open-code-review-delegate 失败，可稍后手动执行：npx skills add alibaba/open-code-review"
+      Warn "自动下载 open-code-review-delegate 失败，可稍后手动执行：npx.cmd skills add alibaba/open-code-review"
     }
   } else {
     Ok "Qoder 委托审查技能已就绪：$ocrSkillDir"
@@ -183,4 +230,4 @@ Write-Host "`n============================================================" -For
 Write-Host "  Windows 安装完成！可点击桌面「迭代工作台」或右下角托盘图标打开" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  • 日常更新：点击工作台右上角「一键更新」或右键托盘「一键更新工作台」即可"
-Write-Host "  • 飞书授权（首次）：lark-cli auth login --recommend"
+Write-Host "  • 飞书授权（首次）：lark-cli.cmd auth login --recommend"
