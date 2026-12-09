@@ -1023,16 +1023,31 @@ struct ReleaseMonitorDataItem: Codable {
     let note: String?
     let tables: [String]?
 }
+struct ReleaseMonitorApiItem: Codable {
+    let api: String
+    let service: String?
+    let requirementId: String?
+    let requirementTitle: String?
+    let source: String?
+}
 struct ReleaseMonitorInfo: Codable {
     let version: String?
+    let activeVersion: String?
+    let ruleId: String?
     let status: String?
+    let stage: String?
     let enabled: Bool?
+    let isPreRelease: Bool?
+    let releaseDate: String?
+    let activationHint: String?
     let chatId: String?
     let chatName: String?
     let botId: String?
     let botName: String?
     let botAppId: String?
     let services: [String]?
+    let apis: [String]?
+    let monitoredApis: [ReleaseMonitorApiItem]?
     let rules: [ReleaseMonitorRuleInfo]?
     let dataVerifyCount: Int?
     let dataVerifyItems: [ReleaseMonitorDataItem]?

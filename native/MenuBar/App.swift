@@ -299,6 +299,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     var analyzingIteration = false
     var settingUpMonitor = false
     var togglingMonitor = false
+    var monitorApisExpanded = false
     var selectedID: String?
     var initializedDetailID: String?
     var expandedSteps = Set<String>()
@@ -3492,35 +3493,40 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let monInfo = summary.releaseMonitor
         let monURLString = monInfo?.monitorUrl ?? "https://som-radar--som.ali-test.xlbsoft.com/#/log-monitor"
         let monRules = monInfo?.rules ?? []
-        let monConfigured = !(monInfo?.chatId ?? "").isEmpty && !monRules.isEmpty
-        let monEnabled = monInfo?.enabled == true
+        let monOtherVersion = monInfo?.status == "other_version"
+        let monConfigured = !monOtherVersion && !(monInfo?.chatId ?? "").isEmpty && !monRules.isEmpty
         let monBody = stack(spacing: 6)
 
         if monConfigured {
+            let currentStage = monInfo?.stage ?? ((monInfo?.enabled == true) ? "full" : (monInfo?.isPreRelease == true ? "standby" : "paused"))
+            let isGrayActive = currentStage == "gray"
+            let isFullActive = currentStage == "full"
+            let isAnyActive = isGrayActive || isFullActive
+            let isStandby = currentStage == "standby" || (!isAnyActive && monInfo?.isPreRelease == true)
+            let statusLabel: String = {
+                if isGrayActive { return "仅灰度运行中" }
+                if isFullActive { return "灰度+生产运行中" }
+                return isStandby ? "待发版暂停" : "已暂停"
+            }()
+            let statusColor: NSColor = isAnyActive ? PanelStyle.teal : (isStandby ? PanelStyle.blue : PanelStyle.amber)
+
             let syncMonBtn = ActionButton(settingUpMonitor ? "更新中…" : "更新规则") { [weak self] in
                 self?.setupReleaseMonitor()
             }
             syncMonBtn.isEnabled = !settingUpMonitor && !togglingMonitor
             syncMonBtn.accent(PanelStyle.violet)
-            syncMonBtn.toolTip = "复用当前飞书监控群，按最新需求与代码改动原地更新 som-radar 灰度/生产/数据核对规则"
-
-            let toggleMonBtn = ActionButton(togglingMonitor ? "切换中…" : (monEnabled ? "暂停监控" : "恢复监控")) { [weak self] in
-                self?.toggleReleaseMonitor(enabled: !monEnabled)
-            }
-            toggleMonBtn.isEnabled = !settingUpMonitor && !togglingMonitor
-            toggleMonBtn.accent(monEnabled ? PanelStyle.amber : PanelStyle.teal)
+            syncMonBtn.toolTip = "复用当前飞书监控群，按最新需求与代码改动原地更新 som-radar 合并监控规则"
 
             var monHeader: [NSView] = [
-                symbol("bell.badge.fill", color: monEnabled ? PanelStyle.teal : PanelStyle.amber, size: 13),
+                symbol("bell.badge.fill", color: statusColor, size: 13),
                 text("发布监控机器人", size: 12, weight: .semibold, color: PanelStyle.ink),
-                ColorBadge(monEnabled ? "运行中" : "已停用", color: monEnabled ? PanelStyle.teal : PanelStyle.amber, size: 9),
+                ColorBadge(statusLabel, color: statusColor, size: 9),
             ]
             if let botName = monInfo?.botName, !botName.isEmpty {
                 monHeader.append(ColorBadge(botName, color: PanelStyle.blue, size: 9))
             }
             monHeader.append(spacer())
             monHeader.append(syncMonBtn)
-            monHeader.append(toggleMonBtn)
             if let monURL = URL(string: monURLString) {
                 let openRadarBtn = ActionButton("som-radar") {
                     NSWorkspace.shared.open(monURL)
@@ -3529,6 +3535,12 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 monHeader.append(openRadarBtn)
             }
             monBody.addArrangedSubview(stack(monHeader, horizontal: true, spacing: 6))
+
+            if let primaryRule = monRules.first {
+                let interval = (primaryRule.interval ?? "").replacingOccurrences(of: "PT", with: "").lowercased()
+                let ruleLine = "\(primaryRule.title ?? primaryRule.ruleId)（\(primaryRule.ruleId)\(interval.isEmpty ? "" : " · 每 \(interval)")）"
+                monBody.addArrangedSubview(text("监控规则：\(ruleLine)", size: 10, weight: .medium, color: PanelStyle.ink, lines: 0))
+            }
 
             if let chatId = monInfo?.chatId, !chatId.isEmpty {
                 let chatDisplay = (monInfo?.chatName?.isEmpty == false ? "\(monInfo!.chatName!) · " : "") + chatId
@@ -3544,15 +3556,71 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 monBody.addArrangedSubview(stack([chatLabel, spacer(), copyChatBtn], horizontal: true, spacing: 6))
             }
 
-            let ruleBadges: [NSView] = monRules.map { rule in
-                let label = rule.kindLabel ?? rule.ruleId
-                let interval = (rule.interval ?? "").replacingOccurrences(of: "PT", with: "").lowercased()
-                let badgeText = interval.isEmpty ? label : "\(label) \(interval)"
-                let badgeColor: NSColor = (rule.enabled == true) ? PanelStyle.teal : .secondaryLabelColor
-                return ColorBadge(badgeText, color: badgeColor, size: 9)
+            // Stage mode switcher for the single unified rule (仅开灰度 / 全开(灰+生) / 暂停)
+            let grayStageBtn = ActionButton(togglingMonitor ? "切换中…" : (isGrayActive ? "● 仅灰度(15m)" : "仅开灰度")) { [weak self] in
+                self?.toggleReleaseMonitor(stage: "gray", label: "仅灰度监控")
             }
-            if !ruleBadges.isEmpty {
-                monBody.addArrangedSubview(stack(ruleBadges + [spacer()], horizontal: true, spacing: 5))
+            grayStageBtn.isEnabled = !settingUpMonitor && !togglingMonitor && !isGrayActive
+            grayStageBtn.accent(PanelStyle.teal, primary: isGrayActive)
+            grayStageBtn.toolTip = "原地切换本规则为仅监控灰度实例（15分钟周期），避免生产老报错干扰"
+
+            let fullStageBtn = ActionButton(togglingMonitor ? "切换中…" : (isFullActive ? "● 灰+生全量(30m)" : "全开(灰+生)")) { [weak self] in
+                self?.toggleReleaseMonitor(stage: "full", label: "灰度+生产全量监控")
+            }
+            fullStageBtn.isEnabled = !settingUpMonitor && !togglingMonitor && !isFullActive
+            fullStageBtn.accent(PanelStyle.teal, primary: isFullActive)
+            fullStageBtn.toolTip = "原地开启灰度 + 生产需求日志 + 数据核对全量监控（30分钟周期）"
+
+            let pauseStageBtn = ActionButton(togglingMonitor ? "切换中…" : (!isAnyActive ? "● 已暂停" : "暂停")) { [weak self] in
+                self?.toggleReleaseMonitor(stage: "paused", label: "暂停监控")
+            }
+            pauseStageBtn.isEnabled = !settingUpMonitor && !togglingMonitor && isAnyActive
+            pauseStageBtn.accent(PanelStyle.amber, primary: !isAnyActive)
+            pauseStageBtn.toolTip = "暂停本迭代监控规则（保留群与规则配置）"
+
+            monBody.addArrangedSubview(stack([
+                text("监控阶段：", size: 10, color: .secondaryLabelColor),
+                grayStageBtn,
+                fullStageBtn,
+                pauseStageBtn,
+                spacer(),
+            ], horizontal: true, spacing: 5))
+
+            if isStandby, let hint = monInfo?.activationHint, !hint.isEmpty {
+                monBody.addArrangedSubview(text("⏸ \(hint)", size: 10, color: PanelStyle.blue, lines: 0))
+            }
+
+            let apiList = monInfo?.monitoredApis ?? []
+            let rawApis = monInfo?.apis ?? []
+            let apiCount = !apiList.isEmpty ? apiList.count : rawApis.count
+            if apiCount > 0 {
+                let expandBtn = ActionButton(monitorApisExpanded ? "收起接口" : "查看 \(apiCount) 个接口") { [weak self] in
+                    self?.monitorApisExpanded.toggle()
+                    self?.render()
+                }
+                expandBtn.isBordered = false
+                expandBtn.contentTintColor = PanelStyle.blue
+                let previewApis = (!apiList.isEmpty ? apiList.prefix(2).map(\.api) : Array(rawApis.prefix(2))).joined(separator: "、")
+                let suffix = apiCount > 2 ? " 等 \(apiCount) 个" : ""
+                monBody.addArrangedSubview(stack([
+                    text("精准按接口监控：\(previewApis)\(suffix)", size: 10, color: PanelStyle.ink, lines: 1),
+                    spacer(),
+                    expandBtn,
+                ], horizontal: true, spacing: 6))
+
+                if monitorApisExpanded {
+                    let detailLines: [String] = !apiList.isEmpty
+                        ? apiList.map { entry in
+                            let svc = entry.service.map { "[\($0)] " } ?? ""
+                            let src = entry.source == "callchain" ? "（调用链反推）" : ""
+                            return "• \(svc)\(entry.api)\(src)"
+                        }
+                        : rawApis.map { "• \($0)" }
+                    let apiBlock = text(detailLines.joined(separator: "\n"), size: 10, color: .secondaryLabelColor, lines: 0)
+                    apiBlock.font = .monospacedSystemFont(ofSize: 9.5, weight: .regular)
+                    apiBlock.isSelectable = true
+                    monBody.addArrangedSubview(apiBlock)
+                }
             }
 
             var monFoot: [String] = []
@@ -3560,12 +3628,41 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 monFoot.append("服务：\(svcs.joined(separator: "、"))")
             }
             if let verifyCount = monInfo?.dataVerifyCount, verifyCount > 0 {
-                monFoot.append("含数据核对监控（\(verifyCount) 项需求）")
+                monFoot.append("已内嵌数据核对区块（\(verifyCount) 项需求）")
             }
             monFoot.append("正常静默，报错/超时发群 @ 你")
             monBody.addArrangedSubview(text(monFoot.joined(separator: " · "), size: 10, color: .secondaryLabelColor, lines: 0))
             fillWidth(monBody)
-            addDocumentView(FrostedSurface(monBody, accent: monEnabled ? PanelStyle.teal : PanelStyle.amber, inset: 10))
+            addDocumentView(FrostedSurface(monBody, accent: statusColor, inset: 10))
+        } else if monOtherVersion {
+            let activeVer = monInfo?.activeVersion ?? ""
+            let activeLabel = activeVer.isEmpty ? "其他迭代" : "SOM-\(activeVer)"
+            let switchBtn = ActionButton(settingUpMonitor ? "正在切换覆盖…" : "切换监控到本迭代") { [weak self] in
+                self?.setupReleaseMonitor()
+            }
+            switchBtn.isEnabled = !settingUpMonitor
+            switchBtn.accent(PanelStyle.teal, primary: true)
+            switchBtn.toolTip = "直接原地覆盖更新同一条 som-radar 规则为本迭代接口，并复用现有飞书群，不新增多余规则或群聊"
+
+            var switchRow: [NSView] = [
+                symbol("arrow.triangle.2.circlepath.circle.fill", color: PanelStyle.blue, size: 13),
+                text("发布监控机器人", size: 12, weight: .semibold, color: PanelStyle.ink),
+                ColorBadge("当前绑定 \(activeLabel)", color: PanelStyle.blue, size: 9),
+                spacer(),
+                switchBtn,
+            ]
+            if let monURL = URL(string: monURLString) {
+                let openRadarBtn = ActionButton("som-radar") {
+                    NSWorkspace.shared.open(monURL)
+                }
+                openRadarBtn.accent(PanelStyle.blue)
+                switchRow.append(openRadarBtn)
+            }
+            monBody.addArrangedSubview(stack(switchRow, horizontal: true, spacing: 6))
+            let hintText = monInfo?.activationHint ?? "点击「切换监控到本迭代」将直接原地修改同一条 som-radar 规则并复用现有飞书群，不会再新增规则或群聊。"
+            monBody.addArrangedSubview(text(hintText, size: 10, color: .secondaryLabelColor, lines: 0))
+            fillWidth(monBody)
+            addDocumentView(FrostedSurface(monBody, accent: PanelStyle.blue, inset: 10))
         } else {
             let addMonBtn = ActionButton(settingUpMonitor ? "正在拉群并配置…" : "一键添加监控机器人") { [weak self] in
                 self?.setupReleaseMonitor()
@@ -3961,11 +4058,18 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 case .success(let data):
                     let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                     let chatAction = obj?["chatAction"] as? String
-                    let rules = (obj?["rules"] as? [[String: Any]]) ?? []
+                    let switchedFrom = obj?["switchedFromVersion"] as? String
                     let dataVerifyCount = obj?["dataVerifyCount"] as? Int ?? 0
-                    let chatHint = chatAction == "created" ? "已新建飞书告警群" : "已复用飞书告警群"
-                    let verifyHint = dataVerifyCount > 0 ? "（含数据核对监控 \(dataVerifyCount) 项）" : ""
-                    self.showNotice("监控机器人配置完成：\(chatHint)，已同步 \(rules.count) 条 som-radar 规则\(verifyHint)。")
+                    let isPreRelease = obj?["isPreRelease"] as? Bool ?? false
+                    let actionHint: String = {
+                        if let from = switchedFrom, !from.isEmpty {
+                            return "已从 SOM-\(from) 原地覆盖切换至本迭代（复用原飞书群与同一条规则）"
+                        }
+                        return chatAction == "created" ? "已新建飞书告警群并创建固定监控规则" : "已复用飞书告警群并原地更新监控规则"
+                    }()
+                    let verifyHint = dataVerifyCount > 0 ? "（含数据核对 \(dataVerifyCount) 项）" : ""
+                    let stageHint = isPreRelease ? "；当前尚未到上线日，规则默认暂停" : ""
+                    self.showNotice("监控机器人配置完成：\(actionHint)\(verifyHint)\(stageHint)。")
                     self.loadReleaseSummary()
                 case .failure(let error):
                     self.showNotice("添加监控机器人失败：\(error.localizedDescription)", warning: true)
@@ -3975,27 +4079,28 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         }
     }
 
-    private func toggleReleaseMonitor(enabled: Bool) {
+    private func toggleReleaseMonitor(stage: String, label: String) {
         guard !togglingMonitor else { return }
         togglingMonitor = true
         let version = iterationSelection.version ?? "all"
-        showNotice(enabled ? "正在恢复 som-radar 监控规则…" : "正在暂停 som-radar 监控规则…")
+        let enabled = stage == "gray" || stage == "full"
+        showNotice("正在切换为「\(label)」…")
         render()
         let bridge = self.bridge, workspace = configuration.workspace
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> Data in
                 try bridge.ensureRunning(workspace: workspace)
-                return try bridge.request("toggleReleaseMonitor", fields: ["version": version, "enabled": enabled])
+                return try bridge.request("toggleReleaseMonitor", fields: ["version": version, "stage": stage, "enabled": enabled])
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.togglingMonitor = false
                 switch result {
                 case .success:
-                    self.showNotice(enabled ? "已恢复本迭代 som-radar 监控规则。" : "已暂停本迭代 som-radar 监控规则。")
+                    self.showNotice("已切换本迭代监控规则为「\(label)」。")
                     self.loadReleaseSummary()
                 case .failure(let error):
-                    self.showNotice("切换监控状态失败：\(error.localizedDescription)", warning: true)
+                    self.showNotice("切换监控阶段失败：\(error.localizedDescription)", warning: true)
                 }
                 self.render()
             }

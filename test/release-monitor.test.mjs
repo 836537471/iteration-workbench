@@ -9,6 +9,7 @@ import {
   collectIterationMonitorContext,
   getReleaseMonitor,
   normalizeServiceName,
+  parseJavaMethods,
   setupIterationReleaseMonitor,
   toggleIterationReleaseMonitor,
 } from '../lib/release-monitor.mjs';
@@ -81,6 +82,12 @@ function createFakeSomRadar(initialRules = {}) {
       state.rules[id] = { version: nextVersion, rule: payload.rule, status: {}, builtIn: false };
       return { ok: true, status: 200, text: async () => JSON.stringify({ version: nextVersion, rule: payload.rule }) };
     }
+    if (method === 'DELETE' && putMatch) {
+      const id = decodeURIComponent(putMatch[1]);
+      delete state.rules[id];
+      state.deletedIds = [...(state.deletedIds || []), id];
+      return { ok: true, status: 200, text: async () => JSON.stringify({ deleted: id }) };
+    }
     return { ok: false, status: 404, text: async () => JSON.stringify({ error: `not found: ${method} ${path}` }) };
   };
 
@@ -99,13 +106,70 @@ function sendIpc(socketPath, payload) {
   });
 }
 
+test('parseJavaMethods extracts exact Spring mapping endpoints with class prefix and method line ranges', () => {
+  const src = [
+    '@RestController',
+    '@RequestMapping("/server")',
+    'public class ServerController {',
+    '    @PostMapping(value = "/erp/delivery/return/rate/find")',
+    '    public Resp findRate() {',
+    '        return ok();',
+    '    }',
+    '    @PostMapping("hxl.erp.delivery.returnorder.report")',
+    '    public Resp report() {',
+    '        return ok();',
+    '    }',
+    '}',
+  ].join('\n');
+  const parsed = parseJavaMethods(src);
+  assert.equal(parsed.classPrefix, '/server');
+  assert.equal(parsed.methods.length, 2);
+  assert.deepEqual(parsed.methods[0].apis, ['/server/erp/delivery/return/rate/find']);
+  assert.equal(parsed.methods[0].startLine, 4);
+  assert.equal(parsed.methods[0].endLine, 7);
+
+  const bareSrc = [
+    '@RestController',
+    'public class ReportController {',
+    '    @PostMapping(value = "hxl.erp.delivery.returnorder.report")',
+    '    public Resp report() {',
+    '        return ok();',
+    '    }',
+    '}',
+  ].join('\n');
+  const bareParsed = parseJavaMethods(bareSrc);
+  assert.deepEqual(bareParsed.methods[0].apis, ['hxl.erp.delivery.returnorder.report']);
+});
+
+test('buildIterationMonitorRules enters strict per-API monitor mode when modified APIs are detected', async () => {
+  const items = [
+    makeReq('7200000099', {
+      title: '统配单提示优化',
+      repos: ['erp-distribute-som'],
+      steps: {
+        ...makeReq('x').steps,
+        curl: { status: 'done', evidence: '接口 hxl.erp.forcedeliveryorder.item.page 验证通过' },
+      },
+      releaseMeta: { sqlCheck: 'na', needsProdVerify: false },
+    }),
+  ];
+  const ctx = await collectIterationMonitorContext(items, { version: '20261209', inspectGit: false });
+  assert.deepEqual(ctx.apis, ['hxl.erp.forcedeliveryorder.item.page']);
+  const [ruleEntry] = buildIterationMonitorRules(ctx, { chatId: 'oc_api', ownerName: '蔡敏', stage: 'full' });
+  assert.equal(ruleEntry.ruleId, 'caimin-iter-monitor');
+  assert.equal(ruleEntry.rule.title, 'SOM-20261209 接口监控·蔡敏（1个接口｜灰度+生产）');
+  assert.match(ruleEntry.rule.selector, /_msg:"hxl\.erp\.forcedeliveryorder\.item\.page"/);
+  assert.match(ruleEntry.rule.selector, /LogAspect/);
+  assert.equal(ruleEntry.rule.sections.some((s) => s.title.includes('按修改接口聚合')), true);
+});
+
 test('normalizeServiceName converts repo paths and underscores to k8s app names', () => {
   assert.equal(normalizeServiceName('/Users/caimin/workspace/bi_adapter'), 'bi-adapter');
   assert.equal(normalizeServiceName({ repo: 'erp-distribute-som' }), 'erp-distribute-som');
   assert.equal(normalizeServiceName('待核对仓库'), null);
 });
 
-test('collectIterationMonitorContext and buildIterationMonitorRules generate gray + prod rules and conditionally include data-verify', async () => {
+test('collectIterationMonitorContext and buildIterationMonitorRules generate 1 unified rule with gray/prod/data-verify sections and owner label', async () => {
   const plainItems = [
     makeReq('7200000001', {
       title: '门店统配单提示文案调整',
@@ -120,14 +184,31 @@ test('collectIterationMonitorContext and buildIterationMonitorRules generate gra
   const plainCtx = await collectIterationMonitorContext(plainItems, { version: '20261209', inspectGit: false });
   assert.deepEqual(plainCtx.services, ['erp-distribute-som']);
   assert.equal(plainCtx.needsDataVerify, false);
-  const plainRules = buildIterationMonitorRules(plainCtx, { chatId: 'oc_plain', mentionOpenIds: ['ou_user1'] });
-  assert.deepEqual(plainRules.map((r) => r.ruleId), ['iter-20261209-gray', 'iter-20261209-prod']);
+  const plainRules = buildIterationMonitorRules(plainCtx, {
+    chatId: 'oc_plain',
+    mentionOpenIds: ['ou_user1'],
+    ownerName: '蔡敏',
+    stage: 'full',
+  });
+  assert.deepEqual(plainRules.map((r) => r.ruleId), ['caimin-iter-monitor']);
+  assert.equal(plainRules[0].rule.title, 'SOM-20261209 发布监控·蔡敏（灰度+生产）');
   assert.equal(plainRules[0].rule.notifyOnNormal, false);
   assert.equal(plainRules[0].rule.notifyOnError, true);
   assert.equal(plainRules[0].rule.notifyOnTimeout, true);
-  assert.match(plainRules[0].rule.selector, /erp-distribute-som-gray\.\*\|erp-distribute-gray\.\*/);
-  assert.match(plainRules[1].rule.selector, /StoreOrderTipService/);
-  assert.match(plainRules[1].rule.selector, /-pod:~"gray"/);
+  assert.match(plainRules[0].rule.selector, /erp-distribute-som\.\*/);
+  assert.match(plainRules[0].rule.selector, /StoreOrderTipService/);
+  assert.match(plainRules[0].rule.selector, /-_msg:"ScheduleTaskHandler"/);
+  assert.equal(plainRules[0].rule.sections.some((s) => s.title.includes('数据核对')), false);
+
+  const grayRules = buildIterationMonitorRules(plainCtx, {
+    chatId: 'oc_plain',
+    mentionOpenIds: ['ou_user1'],
+    ownerName: '蔡敏',
+    stage: 'gray',
+  });
+  assert.equal(grayRules[0].rule.title, 'SOM-20261209 发布监控·蔡敏（仅灰度）');
+  assert.match(grayRules[0].rule.selector, /erp-distribute-som-gray\.\*/);
+  assert.doesNotMatch(grayRules[0].rule.selector, /erp-distribute-gray\.\*/);
 
   const dataItems = [
     ...plainItems,
@@ -146,17 +227,20 @@ test('collectIterationMonitorContext and buildIterationMonitorRules generate gra
   assert.deepEqual(dataCtx.services, ['bi-adapter', 'erp-distribute-som']);
   assert.equal(dataCtx.needsDataVerify, true);
   assert.equal(dataCtx.dataVerifyItems.length, 1);
-  const dataRules = buildIterationMonitorRules(dataCtx, { chatId: 'oc_data', mentionOpenIds: ['ou_user1'] });
-  assert.deepEqual(dataRules.map((r) => r.ruleId), [
-    'iter-20261209-gray',
-    'iter-20261209-prod',
-    'iter-20261209-data-verify',
-  ]);
-  assert.match(dataRules[2].rule.selector, /dwd_scm_delivery_in_di/);
-  assert.match(dataRules[2].rule.focus, /退货率报表统计/);
+  const dataRules = buildIterationMonitorRules(dataCtx, {
+    chatId: 'oc_data',
+    mentionOpenIds: ['ou_user1'],
+    ownerName: '蔡敏',
+    stage: 'full',
+  });
+  assert.deepEqual(dataRules.map((r) => r.ruleId), ['caimin-iter-monitor']);
+  assert.equal(dataRules[0].rule.title, 'SOM-20261209 发布监控·蔡敏（灰度+生产+核数）');
+  assert.match(dataRules[0].rule.selector, /dwd_scm_delivery_in_di/);
+  assert.equal(dataRules[0].rule.sections.some((s) => s.title.includes('数据核对')), true);
+  assert.match(dataRules[0].rule.focus, /退货率报表统计/);
 });
 
-test('setupIterationReleaseMonitor creates Feishu group once, upserts som-radar rules idempotently, and supports toggle', async () => {
+test('setupIterationReleaseMonitor creates 1 unified rule, cleans up legacy split rules, and switches stages in-place', async () => {
   const store = new Store(':memory:');
   try {
     store.import([
@@ -172,7 +256,12 @@ test('setupIterationReleaseMonitor creates Feishu group once, upserts som-radar 
       }),
     ]);
 
-    const fakeRadar = createFakeSomRadar();
+    const fakeRadar = createFakeSomRadar({
+      'iter-20261209': { version: 3, rule: { enabled: false }, builtIn: false },
+      'iter-20261209-gray': { version: 2, rule: { enabled: false }, builtIn: false },
+      'iter-20261209-prod': { version: 2, rule: { enabled: false }, builtIn: false },
+      'iter-20261209-data-verify': { version: 2, rule: { enabled: false }, builtIn: false },
+    });
     const larkCalls = [];
     const execImpl = async (bin, args) => {
       larkCalls.push({ bin, args });
@@ -206,7 +295,7 @@ test('setupIterationReleaseMonitor creates Feishu group once, upserts som-radar 
       throw new Error(`unexpected lark-cli args: ${args.join(' ')}`);
     };
 
-    // First run: creates Feishu group + 3 rules + welcome message
+    // First run BEFORE release date (2026-12-07 < 2026-12-09): creates 1 unified rule in standby + deletes 3 legacy split rules
     const first = await setupIterationReleaseMonitor(store, {
       version: '20261209',
       inspectGit: false,
@@ -216,44 +305,113 @@ test('setupIterationReleaseMonitor creates Feishu group once, upserts som-radar 
       at: '2026-12-07T12:00:00Z',
     });
     assert.equal(first.chatAction, 'created');
+    assert.equal(first.isPreRelease, true);
+    assert.equal(first.monitor.status, 'standby');
+    assert.equal(first.monitor.stage, 'standby');
+    assert.equal(first.monitor.enabled, false);
     assert.equal(first.monitor.chatId, 'oc_new_group_1209');
     assert.equal(first.monitor.botId, 'som-diagnosis-bot');
-    assert.equal(first.rules.length, 3);
+    assert.equal(first.rules.length, 1);
+    assert.equal(first.rules[0].ruleId, 'caimin-iter-monitor');
+    assert.match(first.rules[0].title, /蔡敏/);
+    assert.equal(first.rules[0].enabled, false);
+    assert.deepEqual(first.cleanedLegacyRuleIds.sort(), [
+      'iter-20261209',
+      'iter-20261209-data-verify',
+      'iter-20261209-gray',
+      'iter-20261209-prod',
+    ]);
     assert.equal(first.welcomeSent, true);
-    assert.equal(fakeRadar.state.putCalls.length, 3);
+    assert.equal(fakeRadar.state.putCalls.length, 1);
     assert.equal(fakeRadar.state.putCalls[0].payload.version, -1);
 
-    // Second run: reuses Feishu group (no second +chat-create) and updates existing versions
+    // Switch stage to gray-only when gray rollout starts
+    const grayOn = await toggleIterationReleaseMonitor(store, {
+      version: '20261209',
+      stage: 'gray',
+      inspectGit: false,
+      fetchImpl: fakeRadar.fetchImpl,
+      at: '2026-12-08T12:00:00Z',
+    });
+    assert.equal(grayOn.updatedCount, 1);
+    assert.equal(grayOn.stage, 'gray');
+    assert.equal(grayOn.monitor.enabled, true);
+    assert.equal(fakeRadar.state.rules['caimin-iter-monitor'].rule.enabled, true);
+    assert.equal(fakeRadar.state.rules['caimin-iter-monitor'].rule.sendInterval, 'PT15M');
+    assert.match(fakeRadar.state.rules['caimin-iter-monitor'].rule.selector, /erp-distribute-som-gray\.\*/);
+
+    // Switch stage to full (gray+prod+data-verify) on release day
+    const fullOn = await toggleIterationReleaseMonitor(store, {
+      version: '20261209',
+      stage: 'full',
+      inspectGit: false,
+      fetchImpl: fakeRadar.fetchImpl,
+      at: '2026-12-09T02:00:00Z',
+    });
+    assert.equal(fullOn.stage, 'full');
+    assert.equal(fakeRadar.state.rules['caimin-iter-monitor'].rule.sendInterval, 'PT30M');
+    assert.match(fakeRadar.state.rules['caimin-iter-monitor'].rule.selector, /pod:~"gray" OR/);
+
+    // Re-run setup on release date: reuses group, updates existing single rule
     const second = await setupIterationReleaseMonitor(store, {
       version: '20261209',
       inspectGit: false,
       fetchImpl: fakeRadar.fetchImpl,
       execImpl,
       larkCliBin: 'lark-cli',
-      at: '2026-12-07T12:05:00Z',
+      at: '2026-12-09T02:05:00Z',
     });
     assert.equal(second.chatAction, 'reused');
+    assert.equal(second.isPreRelease, false);
     assert.equal(second.monitor.chatId, 'oc_new_group_1209');
     assert.equal(larkCalls.filter((c) => c.args[1] === '+chat-create').length, 1);
-    assert.equal(fakeRadar.state.putCalls[3].payload.version, 1);
     assert.equal(second.rules[0].action, 'updated');
 
-    // Toggle pause -> all rules disabled in som-radar & local state updated
-    const paused = await toggleIterationReleaseMonitor(store, {
-      version: '20261209',
-      enabled: false,
+    // Switch to a NEW iteration (20261221): overwrites the SAME caimin-iter-monitor rule in-place & reuses the SAME Feishu group
+    store.import([
+      makeReq('7200000098', {
+        version: '20261221',
+        title: '切仓模拟优化',
+        repos: ['som-dataproc'],
+        releaseMeta: { sqlCheck: 'na', needsProdVerify: false },
+      }),
+    ]);
+    assert.equal(getReleaseMonitor(store, '20261221').status, 'other_version');
+    assert.equal(getReleaseMonitor(store, '20261221').activeVersion, '20261209');
+
+    const switched = await setupIterationReleaseMonitor(store, {
+      version: '20261221',
+      inspectGit: false,
       fetchImpl: fakeRadar.fetchImpl,
-      at: '2026-12-07T12:10:00Z',
+      execImpl,
+      larkCliBin: 'lark-cli',
+      at: '2026-12-18T10:00:00Z',
+    });
+    assert.equal(switched.chatAction, 'reused');
+    assert.equal(switched.switchedFromVersion, '20261209');
+    assert.equal(switched.ruleId, 'caimin-iter-monitor');
+    assert.equal(switched.rules[0].action, 'updated');
+    assert.match(switched.rules[0].title, /SOM-20261221/);
+    assert.equal(Object.keys(fakeRadar.state.rules).length, 1);
+    assert.equal(larkCalls.filter((c) => c.args[1] === '+chat-create').length, 1);
+
+    // Toggle pause -> single rule disabled in som-radar & local state updated
+    const paused = await toggleIterationReleaseMonitor(store, {
+      version: '20261221',
+      stage: 'paused',
+      inspectGit: false,
+      fetchImpl: fakeRadar.fetchImpl,
+      at: '2026-12-21T12:10:00Z',
     });
     assert.equal(paused.enabled, false);
     assert.equal(paused.monitor.status, 'paused');
     assert.equal(paused.monitor.enabled, false);
-    assert.equal(fakeRadar.state.rules['iter-20261209-gray'].rule.enabled, false);
+    assert.equal(fakeRadar.state.rules['caimin-iter-monitor'].rule.enabled, false);
 
     // Summary surfaces releaseMonitor & includes it in copyText
     const summary = buildReleaseSummary(store.list(), null, {
-      version: '20261209',
-      releaseMonitor: getReleaseMonitor(store, '20261209'),
+      version: '20261221',
+      releaseMonitor: getReleaseMonitor(store, '20261221'),
     });
     assert.equal(summary.releaseMonitor.chatId, 'oc_new_group_1209');
     assert.match(summary.copyText, /oc_new_group_1209/);
