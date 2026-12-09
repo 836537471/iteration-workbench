@@ -10,7 +10,7 @@
   <div class="app-frame">
   <aside class="sidebar">
     <a class="brand" href="#overview"><img src="/favicon.svg" alt=""><span>迭代工作台<small>每一步，都有迹可循</small></span></a>
-    <div class="workspace"><span class="workspace-icon">CM</span><div>蔡敏的工作空间<small>仅当前 Mac · 本地运行</small></div><span class="live-dot"></span></div>
+    <div class="workspace"><span class="workspace-icon" id="workspace-icon">WB</span><div><span id="workspace-owner">迭代工作空间</span><small id="workspace-platform">本机运行</small></div><span class="live-dot"></span></div>
     <p class="nav-label">工作空间</p>
     <nav aria-label="主导航">
       <button data-view="overview" class="nav-item active"><svg class="icon nav-icon" aria-hidden="true"><use href="/icons.svg#squares-four"></use></svg>需求总览<span id="nav-count" class="nav-count">—</span></button>
@@ -23,7 +23,7 @@
   <div class="shell">
     <header class="topbar"><div class="breadcrumb">工作空间<span>/</span><b id="breadcrumb">需求总览</b></div><div class="top-meta"><label for="client-select">接入客户端</label><select id="client-select" aria-label="选择接入客户端"><option value="codex">Codex</option><option value="antigravity">Antigravity</option><option value="qoder">Qoder</option></select><span class="top-divider"></span><span class="local-indicator"></span>本地工作台</div></header>
     <main id="main" tabindex="-1">
-      <div class="page-heading"><div><p class="eyebrow">蔡敏的工作空间</p><h1 id="page-title">需求总览</h1><p id="page-description" class="muted">查看进度与阻塞，回到原会话继续交付。</p></div><div class="heading-actions"><button id="export" class="button tertiary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#download-simple"></use></svg>导出进度</button><button id="refresh" class="button secondary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plugs-connected"></use></svg>检查连接</button><button id="refresh-requirements" class="button primary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrows-clockwise"></use></svg>刷新需求</button></div></div>
+      <div class="page-heading"><div><p class="eyebrow" id="page-eyebrow">迭代工作空间</p><h1 id="page-title">需求总览</h1><p id="page-description" class="muted">查看进度与阻塞，回到原会话继续交付。</p></div><div class="heading-actions"><button id="self-update" class="button tertiary" title="拉取最新工作台代码并重启生效"><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrows-clockwise"></use></svg>一键更新</button><button id="export" class="button tertiary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#download-simple"></use></svg>导出进度</button><button id="refresh" class="button secondary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#plugs-connected"></use></svg>检查连接</button><button id="refresh-requirements" class="button primary"><svg class="icon" aria-hidden="true"><use href="/icons.svg#arrows-clockwise"></use></svg>刷新需求</button></div></div>
       <div id="error" class="error-banner" role="alert" hidden></div>
       <div id="refresh-status" class="refresh-status" role="status" aria-live="polite" hidden></div>
       <section id="activity-monitor" class="activity-monitor" aria-label="客户端实时执行状态"><div class="activity-monitor-heading"><strong id="activity-heading">正在读取客户端活动…</strong><span id="activity-checked"></span></div><div id="activity-sessions" class="activity-sessions"></div><div id="activity-global-progress" class="execution-bar" role="progressbar" aria-label="原会话正在执行，当前回合进度未知" aria-valuetext="正在执行" hidden><span></span></div><p id="activity-note">动态条表示原会话正在执行，步骤完成比例按实际依据更新。</p></section>

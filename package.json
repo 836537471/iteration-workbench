@@ -6,6 +6,7 @@
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "start": "node server.mjs",
+    "start:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-windows.ps1",
     "start:agent": "zsh scripts/start-menubar-agent.sh",
     "build:menubar": "zsh scripts/build-menubar.sh",
     "test:menubar": "zsh scripts/test-menubar.sh",

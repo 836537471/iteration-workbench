@@ -15,6 +15,11 @@ import { Continuation, ContinuationError, buildContinuePrompt } from './lib/cont
 import { listIterations, isInIteration } from './lib/iterations.mjs';
 import { runRepoPreflight } from './lib/repo-preflight.mjs';
 import { isClientId, probeClients } from './lib/client-providers.mjs';
+import { prepareRequirementReview, probeOcrRuntime } from './lib/code-review.mjs';
+import { readSelfUpdateStatus, startSelfUpdate } from './lib/self-update.mjs';
+import { buildReleaseSummary } from './lib/release-ops.mjs';
+import { getReleaseDoc } from './lib/release-doc.mjs';
+import { getReleaseMonitor, setupIterationReleaseMonitor, toggleIterationReleaseMonitor } from './lib/release-monitor.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map([
@@ -31,7 +36,7 @@ const files = new Map([
   ['/fonts/geist-latin.woff2', ['fonts/geist-latin.woff2', 'font/woff2']],
 ]);
 
-export function createWorkbench({ store, probe = checkConnections, requirementReader = new ChromeRequirementReader(), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients }) {
+export function createWorkbench({ store, probe = checkConnections, requirementReader = new ChromeRequirementReader(), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients, reviewPreparer = prepareRequirementReview, ocrProber = probeOcrRuntime, updateStarter = startSelfUpdate, updateStatusReader = readSelfUpdateStatus, releaseMonitorSetup = setupIterationReleaseMonitor, releaseMonitorToggle = toggleIterationReleaseMonitor }) {
   let connections = [];
   let checkedAt = null;
   let inFlight;
@@ -48,7 +53,7 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
   function overview() {
     const allItems = store.list(), items = allItems.filter(isInIteration);
     const activeClient = store.getClient();
-    return { scope: SCOPE, activeClient, clients: clientProber(), iterations: listIterations(allItems), steps: STEPS, items, removedItems: allItems.filter(item=>!isInIteration(item)), connections, checkedAt,
+    return { scope: SCOPE, platform: process.platform, activeClient, clients: clientProber(), ocr: ocrProber(), selfUpdate: updateStatusReader(root), iterations: listIterations(allItems), steps: STEPS, items, removedItems: allItems.filter(item=>!isInIteration(item)), connections, checkedAt,
       mode: 'manual_client_continuation',
       sourceScope: `Google Chrome：全部需求 · 后端负责人${SCOPE.owner} · SOM 部门迭代自动识别；未显示已终止数据。已保存 ${items.length} 条需求及历史进度。`,
       blockerGroups: BLOCKER_GROUPS,
@@ -116,6 +121,64 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
       if (req.method === 'POST' && url.pathname === '/api/requirements/refresh') {
         if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
         send(202, requirementRefresh.start()); return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/self-update/status') {
+        send(200, { status: updateStatusReader(root) }); return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/self-update') {
+        if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
+        let force = false;
+        if (req.headers['content-type']?.startsWith('application/json')) {
+          let body = '';
+          for await (const chunk of req) { body += chunk; if (body.length > 512) { send(413, { error: '请求过大' }); return; } }
+          if (body.trim()) {
+            try { force = JSON.parse(body)?.force === true; } catch { send(400, { error: '请求内容不合法' }); return; }
+          }
+        }
+        try {
+          send(200, await updateStarter({ rootDir: root, force }));
+        } catch (err) {
+          send(400, { error: err.message || '启动一键更新失败' });
+        }
+        return;
+      }
+      const reviewMatch = url.pathname.match(/^\/api\/requirements\/([a-z0-9-]+)\/review$/);
+      if (reviewMatch && req.method === 'POST') {
+        if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
+        const item = store.list().find(entry => entry.id === reviewMatch[1]);
+        if (!item) { send(404, { error: '未找到需求' }); return; }
+        try {
+          send(200, await reviewPreparer(item, { rootDir: root, preflightFn: preflightReader }));
+        } catch (err) {
+          send(400, { error: err.message || '准备 OCR 审查包失败' });
+        }
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/release-summary') {
+        const version = url.searchParams.get('version') || 'all';
+        const items = store.list();
+        const releaseDoc = getReleaseDoc(store, version);
+        const releaseMonitor = getReleaseMonitor(store, version);
+        send(200, buildReleaseSummary(items, null, { version, releaseDoc, releaseMonitor }));
+        return;
+      }
+      if (req.method === 'POST' && (url.pathname === '/api/monitor/setup' || url.pathname === '/api/monitor/toggle')) {
+        if (req.headers.origin !== `http://${host}`) { send(403, { error: '请求来源不匹配' }); return; }
+        let body = '';
+        for await (const chunk of req) { body += chunk; if (body.length > 4096) { send(413, { error: '请求过大' }); return; } }
+        let input = {};
+        if (body.trim()) {
+          try { input = JSON.parse(body); } catch { send(400, { error: '请求内容不合法' }); return; }
+        }
+        try {
+          const result = url.pathname === '/api/monitor/setup'
+            ? await releaseMonitorSetup(store, { version: input.version || 'all', recreateChat: input.recreateChat === true, activateNow: typeof input.activateNow === 'boolean' ? input.activateNow : null })
+            : await releaseMonitorToggle(store, { version: input.version || 'all', stage: input.stage ?? null, enabled: typeof input.enabled === 'boolean' ? input.enabled : null });
+          send(200, result);
+        } catch (err) {
+          send(400, { error: err.message || '操作发布监控失败' });
+        }
+        return;
       }
       if (req.method === 'GET' && files.has(url.pathname)) {
         const [filename, type] = files.get(url.pathname);

@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path';
 import { DEFAULT_WORKSPACE_ROOT, PROFILE_PATH, WORKBENCH_ROOT, getProfile, saveProfile } from '../lib/profile.mjs';
 import { CLIENT_IDS, isClientId, probeClients } from '../lib/client-providers.mjs';
 import { resolveLarkCliBin } from '../lib/release-doc.mjs';
+import { probeOcrRuntime } from '../lib/code-review.mjs';
+import { execOptionsForBinary, isWindows } from '../lib/platform.mjs';
 import { Store } from '../lib/store.mjs';
 
 function parseArgs(argv) {
@@ -33,7 +35,7 @@ function parseArgs(argv) {
 
 function checkBinary(cmd, args = ['--version']) {
   try {
-    const out = execFileSync(cmd, args, { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const out = execFileSync(cmd, args, execOptionsForBinary(cmd, { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'pipe'] })).trim();
     return { ok: true, detail: out.split('\n')[0].slice(0, 80) };
   } catch {
     return { ok: false, detail: '未检测到' };
@@ -68,9 +70,15 @@ async function main() {
   }
   const larkBin = resolveLarkCliBin();
   const larkCheck = checkBinary(larkBin, ['--version']);
-  const swiftCheck = checkBinary('xcrun', ['swiftc', '--version']);
+  const ocrRuntime = probeOcrRuntime();
   console.log(`lark-cli（飞书发版文档）：${larkCheck.ok ? `${larkBin} (${larkCheck.detail})` : '未检测到（可选，如需自动生成飞书发版文档请安装并登录）'}`);
-  console.log(`Swift 编译器（原生菜单栏）：${swiftCheck.ok ? swiftCheck.detail : '未检测到（请安装 Xcode Command Line Tools：xcode-select --install）'}\n`);
+  console.log(`ocr（第 7 步委托审查）：${ocrRuntime.installed ? `${ocrRuntime.ocrPath}（Qoder 技能${ocrRuntime.qoderSkillInstalled ? '已就绪' : '待同步'}）` : '未检测到（可选，npm install -g @alibaba-group/open-code-review）'}`);
+  if (!isWindows()) {
+    const swiftCheck = checkBinary('xcrun', ['swiftc', '--version']);
+    console.log(`Swift 编译器（原生菜单栏）：${swiftCheck.ok ? swiftCheck.detail : '未检测到（请安装 Xcode Command Line Tools：xcode-select --install）'}\n`);
+  } else {
+    console.log('运行模式（Windows）：系统托盘 + 本地 Web 独立应用窗口（无需 Swift 编译器）\n');
+  }
 
   if (!nonInteractive) {
     const rl = createInterface({ input, output });
@@ -118,9 +126,14 @@ async function main() {
   }, null, 2));
 
   console.log('\n下一步：');
-  console.log('  1) 构建 macOS 原生菜单栏应用：  npm run build:menubar');
-  console.log('  2) 启动后台执行桥：              npm run start:agent');
-  console.log('  3) 打开菜单栏应用：              open -a ~/Applications/迭代工作台.app');
+  if (isWindows()) {
+    console.log('  1) 启动 Windows 系统托盘与工作台窗口：  powershell -ExecutionPolicy Bypass -File scripts\\start-windows.ps1');
+    console.log('  2) 或仅启动本地网页服务：               npm start   （浏览器打开 http://127.0.0.1:4318）');
+  } else {
+    console.log('  1) 构建 macOS 原生菜单栏应用：  npm run build:menubar');
+    console.log('  2) 启动后台执行桥：              npm run start:agent');
+    console.log('  3) 打开菜单栏应用：              open -a ~/Applications/迭代工作台.app');
+  }
   if (!existsSync(join(WORKBENCH_ROOT, 'node_modules'))) {
     console.log('  * 尚未检测到 node_modules，请先运行 npm ci');
   }

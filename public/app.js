@@ -300,6 +300,7 @@ async function load(refresh = false) {
     if (!refresh && data && JSON.stringify(data) === JSON.stringify(incoming)) { renderRefreshStatus(); return; }
     data = incoming;
     if ($('#client-select') && data.activeClient) $('#client-select').value = data.activeClient;
+    syncWorkspaceHeader();
     renderStats(); renderRequirements(); renderWorkflow(); renderConnections(); renderRefreshStatus();
     if (refresh) showToast('连接状态已检查，需求快照未重新同步');
   } catch {
@@ -330,6 +331,48 @@ $('#requirements').addEventListener('click', event => {
 $('#next-actions').addEventListener('click', event => { const card = event.target.closest('[data-id]'); if (card) showDetail(card.dataset.id); });
 $('#refresh').addEventListener('click', () => load(true));
 $('#refresh-requirements').addEventListener('click', refreshRequirements);
+let selfUpdatePoll = null;
+async function pollSelfUpdate() {
+  try {
+    const resp = await fetch('/api/self-update/status');
+    if (!resp.ok) return;
+    const { status } = await resp.json();
+    if (!status) return;
+    const btn = $('#self-update');
+    if (status.status === 'running') {
+      if (btn) { btn.disabled = true; btn.textContent = '更新中…'; }
+      showToast(status.message || '正在后台更新工作台…');
+      return;
+    }
+    clearInterval(selfUpdatePoll);
+    selfUpdatePoll = null;
+    if (btn) { btn.disabled = false; btn.textContent = '一键更新'; }
+    showToast(status.message || (status.status === 'succeeded' ? '工作台已更新至最新版' : '更新未完成'));
+    if (status.status === 'succeeded') setTimeout(() => location.reload(), 1500);
+  } catch {
+    // 服务重启瞬间短暂断开属于正常现象，继续等待下次轮询恢复
+  }
+}
+$('#self-update')?.addEventListener('click', async () => {
+  const btn = $('#self-update');
+  if (btn) { btn.disabled = true; btn.textContent = '更新中…'; }
+  try {
+    const resp = await fetch('/api/self-update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: false }) });
+    const payload = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(payload.error || '一键更新失败');
+    if (payload.upToDate) {
+      if (btn) { btn.disabled = false; btn.textContent = '一键更新'; }
+      showToast(payload.message || '当前已是最新版本');
+      return;
+    }
+    showToast(payload.message || '已启动一键更新，请稍候…');
+    if (selfUpdatePoll) clearInterval(selfUpdatePoll);
+    selfUpdatePoll = setInterval(pollSelfUpdate, 1500);
+  } catch (error) {
+    if (btn) { btn.disabled = false; btn.textContent = '一键更新'; }
+    showToast(error.message || '一键更新失败');
+  }
+});
 $('#client-select')?.addEventListener('change', async event => {
   const client = event.target.value;
   try {
@@ -358,6 +401,15 @@ $('#export').addEventListener('click', () => {
   const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = '20261109-蔡敏-需求进度.json'; link.click(); URL.revokeObjectURL(url); showToast('已导出需求与步骤依据');
 });
 $('#clock').textContent = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
+function syncWorkspaceHeader() {
+  if (!data) return;
+  const owner = data.scope?.owner || '我的';
+  const plat = data.platform === 'win32' ? 'Windows · 本地运行' : (data.platform === 'darwin' ? 'macOS · 本地运行' : '本地运行');
+  const ownerEl = $('#workspace-owner'); if (ownerEl) ownerEl.textContent = `${owner}的工作空间`;
+  const eyebrow = $('#page-eyebrow'); if (eyebrow) eyebrow.textContent = `${owner}的工作空间`;
+  const platEl = $('#workspace-platform'); if (platEl) platEl.textContent = plat;
+  const iconEl = $('#workspace-icon'); if (iconEl) iconEl.textContent = owner.slice(0, 1);
+}
 
 $('#scene-options').innerHTML = SCENES.map(scene => `<button class="scene-option" data-scene-id="${scene.id}" aria-label="使用${scene.name}背景" aria-pressed="false"><img data-thumbnail="${scene.thumbnail}" alt="" width="192" height="128" decoding="async"><span>${scene.name}<small>${scene.style}</small></span></button>`).join('');
 $('#scene-picker').addEventListener('toggle',()=>{
