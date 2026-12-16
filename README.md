@@ -1,6 +1,6 @@
 # 迭代工作台（Iteration Workbench）
 
-一款面向 macOS 的 **AI 辅助研发迭代交付菜单栏工作台**，原生支持 **Qoder 桌面端**、**Antigravity** 与 **Codex**，打通「需求同步 → 方案澄清 → 开发/审查/部署 → 上线前检查 → 飞书发版文档自动生成 → 线上核验」14 步全链路。
+一款面向 macOS 与 Windows 的 **AI 辅助研发迭代交付工作台**（macOS 原生菜单栏宽屏双栏 App / Windows 系统托盘独立窗口），原生支持 **Qoder 桌面端**、**Antigravity** 与 **Codex**，打通「需求同步 → 方案澄清 → 开发/OCR审查/部署 → 测试泳道与免弹窗冒烟回填 → 飞书发版文档与监控 → 线上核验」14 步全链路。
 
 > 架构与完整 CLI 手册另见 [WORKBENCH.md](WORKBENCH.md)。
 
@@ -18,9 +18,12 @@
    - **反合并隔离**：特性分支解冲突时反合并了迭代分支（`iter-*`）或 `prod`，自动按 `--first-parent --no-merges` 仅识别本分支自身提交，**不会把其他同事的 DDL 或环境变量误写入你的清单**；
    - **一键生成 / 原地更新飞书发版文档**：点击「智能识别本迭代」自动通过 `lark-cli` 生成结构化飞书发版文档（并在「上线前 SQL / DMS 工单清单」下直接输出去重后的 **`sql` 代码块** 供直接复制提单）；重复点击时原地更新同一篇文档，链接永久不变；
    - 在发版总览顶部直接展示飞书发版文档卡片，支持一键打开或复制链接。
-4. **90h 迭代自动排期 & Worktree 安全清理**：
-   - 支持按人天/小时自动分配「后端设计 / 后端开发 / 联调 / 冒烟」排期并跳过周末与自定义休息日；
-   - 需求合入基线且工作区干净后，一键扫描并安全清理临时 Worktree 与本地分支。
+4. **90h 迭代自动排期、OCR 审查、发布监控 & Worktree 清理**：
+   - **Qoder × OCR 委托审查**：一键确定性锁定待审文件与语言规则，内置 **JPA `@Entity` 脏检查误写主表** CRITICAL 专项必查；
+   - **som-radar 发布监控**：按本迭代 Java diff 反向追踪改动接口，单规则跨迭代复用，支持「暂停 / 仅灰度 / 全开」三阶段切换；
+   - **顶部测试环境快捷栏**：并排内置 **测试 Token** 与 **轻舟测试泳道**（填迭代号如 `i20261221` 自动覆盖 15 个核心前后端服务，或直接贴完整 `baggage`，经本机 Whistle + Clash 仅对 `*.ali-test / *.ali-dev` 生效，不影响线上与外网）；
+   - **坚果截图免弹窗剪贴板直贴**：`wb.mjs copy-image`（支持 `--merge` 多图竖向拼接）将脱敏 PNG 写入系统剪贴板，在内置浏览器直接 `Meta+v` 连续贴图；
+   - **一键更新 & 自动排期 & Worktree 安全清理**：顶部一键热更执行桥或按需重编重启，支持 90h 自动排期与安全清理临时分支。
 
 ---
 
@@ -38,14 +41,20 @@
 
 ### 一键安装 / 升级脚本（推荐，一行命令搞定）
 
-在 macOS 终端直接执行以下一行命令，会自动检测 Node/Swift/Qoder 环境、拉取代码、引导填写姓名（默认客户端锁定为 **Qoder**）、编译安装 `~/Applications/迭代工作台.app` 并自动启动：
+**macOS 终端**：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | zsh
 ```
 
-> - 支持**重复执行同一条命令一键更新升级**（自动 `git pull` + 重编 + 重启，保留你的 `.local/` 数据和配置）。
-> - 如需免交互静默安装，请将环境变量放在管道右侧 `zsh` 前：
+**Windows PowerShell（无需管理员权限与编译工具）**：
+
+```powershell
+irm "https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-windows.ps1" | iex
+```
+
+> - 日常升级直接点击工作台右上角 **「一键更新」** 即可（也可重复执行同一条安装命令，完整保留 `.local/` 数据和配置）。
+> - 如需免交互静默安装（macOS），请将环境变量放在管道右侧 `zsh` 前：
 >   ```bash
 >   curl -fsSL https://raw.githubusercontent.com/836537471/iteration-workbench/main/scripts/install-qoder.sh | NON_INTERACTIVE=1 OWNER="张三" DEPARTMENT="SOM" WORKSPACE_ROOT="$HOME/workspace" zsh
 >   ```
@@ -153,10 +162,14 @@ npm run test:menubar
 # 重新编译并安装菜单栏应用
 npm run build:menubar
 
-# CLI 快速查看需求状态 / 发版汇总
+# CLI 快速查看需求状态 / 发版汇总 / 测试泳道 / 剪贴板贴图
 npm run wb -- list
 npm run wb -- status <需求ID>
 npm run wb -- release-summary <迭代号>
+node scripts/qingzhou-lane.mjs set "i20261221"
+node scripts/qingzhou-lane.mjs off
+npm run wb -- copy-image <脱敏图片路径>
+npm run wb -- copy-image --merge <图1> <图2>
 ```
 
 ---
