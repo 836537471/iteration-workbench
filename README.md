@@ -18,7 +18,8 @@
    - **反合并隔离**：特性分支解冲突时反合并了迭代分支（`iter-*`）或 `prod`，自动按 `--first-parent --no-merges` 仅识别本分支自身提交，**不会把其他同事的 DDL 或环境变量误写入你的清单**；
    - **一键生成 / 原地更新飞书发版文档**：点击「智能识别本迭代」自动通过 `lark-cli` 生成结构化飞书发版文档（并在「上线前 SQL / DMS 工单清单」下直接输出去重后的 **`sql` 代码块** 供直接复制提单）；重复点击时原地更新同一篇文档，链接永久不变；
    - 在发版总览顶部直接展示飞书发版文档卡片，支持一键打开或复制链接。
-4. **90h 迭代自动排期、OCR 审查、发布监控 & Worktree 清理**：
+4. **轻舟 MCP 直连、90h 迭代自动排期、OCR 审查、发布监控 & Worktree 清理**：
+   - **轻舟 MCP 全链路自动化（零外部 Chrome）**：本机配置 `~/.config/efficiency-mcp/pat` 后，菜单栏「刷新需求」优先直连轻舟 MCP（1～2 秒完成、零 Allow 弹窗，无 PAT 自动回退 Chrome）；配套 `wb qingzhou-sync / qingzhou-add-task / qingzhou-branch / qingzhou-deploy / qingzhou-deploy-status / qingzhou-refresh` L0 CLI，支持幂等新增后端任务、建需求分支并追加绑定迭代、合并部署测试与自动恢复 `release_test`；
    - **Qoder × OCR 委托审查**：一键确定性锁定待审文件与语言规则，内置 **JPA `@Entity` 脏检查误写主表** CRITICAL 专项必查；
    - **som-radar 发布监控**：按本迭代 Java diff 反向追踪改动接口，单规则跨迭代复用，支持「暂停 / 仅灰度 / 全开」三阶段切换；
    - **顶部测试环境快捷栏**：并排内置 **测试 Token** 与 **轻舟测试泳道**（填迭代号如 `i20261221` 自动覆盖 15 个核心前后端服务，或直接贴完整 `baggage`，经本机 Whistle + Clash 仅对 `*.ali-test / *.ali-dev` 生效，不影响线上与外网）；
@@ -116,9 +117,13 @@ open -a ~/Applications/迭代工作台.app
 
 ## 三、日常使用流（Qoder 版）
 
-### 1. 同步飞书需求列表
-1. 在 Google Chrome 开启远程调试，打开飞书项目研发需求列表并筛选好自己的需求；
-2. 在菜单栏工作台点击 **「刷新需求」**（首次连接 Chrome 弹窗点击 Allow 即可）；
+### 1. 同步飞书需求列表（推荐配置轻舟 MCP PAT，免开 Chrome）
+1. **推荐（轻舟 MCP 零弹窗直连）**：在轻舟左下角个人菜单 →「MCP 接入」→「访问令牌」新建个人 PAT，复制后在终端执行：
+   ```bash
+   mkdir -p ~/.config/efficiency-mcp && chmod 700 ~/.config/efficiency-mcp && pbpaste > ~/.config/efficiency-mcp/pat && chmod 600 ~/.config/efficiency-mcp/pat
+   ```
+   随后在菜单栏点击 **「刷新需求」** 即可秒级拉取本人当期迭代需求（无需打开 Chrome）；同时支持 `scripts/efficiency-mcp-bridge.mjs` 零明文桥接接入 AI 客户端（Antigravity / Codex / Cursor 等）。
+2. **兼容模式（未配 PAT 时自动回退 Chrome）**：在 Google Chrome 开启远程调试，打开飞书项目研发需求列表并筛选好自己的需求，再点击 **「刷新需求」**（首次连接 Chrome 弹窗点击 Allow 即可）；
 3. 顶部切换迭代版本即可查看本迭代所有需求。
 
 ### 2. 用 Qoder 推进需求（自动绑定会话）
@@ -162,10 +167,16 @@ npm run test:menubar
 # 重新编译并安装菜单栏应用
 npm run build:menubar
 
-# CLI 快速查看需求状态 / 发版汇总 / 测试泳道 / 剪贴板贴图
+# CLI 快速查看需求状态 / 发版汇总 / 测试泳道 / 轻舟 MCP / 剪贴板贴图
 npm run wb -- list
 npm run wb -- status <需求ID>
 npm run wb -- release-summary <迭代号>
+npm run wb -- qingzhou-refresh
+npm run wb -- qingzhou-sync <需求ID> --apply
+npm run wb -- qingzhou-add-task <需求ID> --service <微服务名>
+npm run wb -- qingzhou-branch <需求ID> --service <微服务名> --iteration <迭代号>
+npm run wb -- qingzhou-deploy <需求ID> --service <微服务名>
+npm run wb -- qingzhou-deploy-status <需求ID> --service <微服务名> --lanes
 node scripts/qingzhou-lane.mjs set "i20261221"
 node scripts/qingzhou-lane.mjs off
 npm run wb -- copy-image <脱敏图片路径>

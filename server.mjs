@@ -8,6 +8,7 @@ import { Store } from './lib/store.mjs';
 import { SCOPE, STEPS, BLOCKER_GROUPS, summarizeProgress } from './lib/workflow.mjs';
 import { checkConnections } from './lib/connections.mjs';
 import { ChromeRequirementReader } from './lib/chrome-requirements.mjs';
+import { createDefaultRequirementReader, hasEfficiencyPat } from './lib/efficiency-mcp.mjs';
 import { RequirementRefresh } from './lib/requirement-refresh.mjs';
 import { MultiClientActivityReader } from './lib/client-activity.mjs';
 import { DesktopBridge } from './lib/desktop-bridge.mjs';
@@ -42,7 +43,7 @@ const files = new Map([
   ['/fonts/geist-latin.woff2', ['fonts/geist-latin.woff2', 'font/woff2']],
 ]);
 
-export function createWorkbench({ store, probe = checkConnections, requirementReader = new ChromeRequirementReader(), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients, reviewPreparer = prepareRequirementReview, ocrProber = probeOcrRuntime, updateStarter = startSelfUpdate, updateStatusReader = readSelfUpdateStatus, releaseMonitorSetup = setupIterationReleaseMonitor, releaseMonitorToggle = toggleIterationReleaseMonitor, usageReader = undefined }) {
+export function createWorkbench({ store, probe = checkConnections, requirementReader = createDefaultRequirementReader({ chromeReader: new ChromeRequirementReader(), cachePath: join(root, '.local/efficiency-iteration-map.json') }), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients, reviewPreparer = prepareRequirementReview, ocrProber = probeOcrRuntime, updateStarter = startSelfUpdate, updateStatusReader = readSelfUpdateStatus, releaseMonitorSetup = setupIterationReleaseMonitor, releaseMonitorToggle = toggleIterationReleaseMonitor, usageReader = undefined }) {
   let connections = [];
   let checkedAt = null;
   let inFlight;
@@ -78,7 +79,7 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
     const activeClient = store.getClient();
     return { scope: SCOPE, platform: process.platform, activeClient, clients: clientProber(), ocr: ocrProber(), selfUpdate: updateStatusReader(root), iterations: listIterations(allItems), steps: STEPS, items, removedItems: allItems.filter(item=>!isInIteration(item)), connections, checkedAt,
       mode: 'manual_client_continuation',
-      sourceScope: `Google Chrome：全部需求 · 后端负责人${SCOPE.owner} · SOM 部门迭代自动识别；未显示已终止数据。已保存 ${items.length} 条需求及历史进度。`,
+      sourceScope: `${hasEfficiencyPat() ? '轻舟 MCP' : 'Google Chrome'}：全部需求 · 后端负责人${SCOPE.owner} · SOM 部门迭代自动识别；未显示已终止数据。已保存 ${items.length} 条需求及历史进度。`,
       blockerGroups: BLOCKER_GROUPS,
       timestamps: store.timestamps(),
       requirementRefresh: requirementRefresh.state,

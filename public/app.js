@@ -187,7 +187,7 @@ async function refreshRequirements() {
   $('#refresh-requirements').disabled = true;
   $('#refresh-status').hidden = false;
   $('#refresh-status').className = 'refresh-status running';
-  $('#refresh-status').textContent = '正在连接 Chrome，重新读取蔡敏本期需求…';
+  $('#refresh-status').textContent = '正在刷新本期需求列表…';
   try {
     const response = await fetch('/api/requirements/refresh', {method:'POST'});
     if (!response.ok) throw new Error('刷新请求失败');
