@@ -184,16 +184,29 @@ struct DetectedSurfaces: Codable, Equatable {
     let rn: Bool
     let source: String?
 
+    private enum CodingKeys: String, CodingKey { case java, pc, rn, app, source }
+
     init(java: Bool, pc: Bool, rn: Bool, source: String? = nil) {
         self.java = java; self.pc = pc; self.rn = rn; self.source = source
     }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        java = try fields.decodeIfPresent(Bool.self, forKey: .java) ?? true
-        pc = try fields.decodeIfPresent(Bool.self, forKey: .pc) ?? false
-        rn = try fields.decodeIfPresent(Bool.self, forKey: .rn) ?? false
-        source = try fields.decodeIfPresent(String.self, forKey: .source)
+        java = (try? fields.decodeIfPresent(Bool.self, forKey: .java)) ?? true
+        pc = (try? fields.decodeIfPresent(Bool.self, forKey: .pc)) ?? false
+        let appVal = try? fields.decodeIfPresent(Bool.self, forKey: .app)
+        let rnVal = try? fields.decodeIfPresent(Bool.self, forKey: .rn)
+        rn = appVal ?? rnVal ?? false
+        source = try? fields.decodeIfPresent(String.self, forKey: .source)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(java, forKey: .java)
+        try fields.encode(pc, forKey: .pc)
+        try fields.encode(rn, forKey: .rn)
+        try fields.encode(rn, forKey: .app)
+        try fields.encodeIfPresent(source, forKey: .source)
     }
 }
 struct DeliveryContextTask: Codable {
@@ -234,6 +247,8 @@ struct PrdReviewState: Codable {
     let pmOpenId: String?
     let chatId: String?
     let chatName: String?
+    let verdict: String?
+    let verdictNote: String?
     let lastSyncedAt: String?
     let lastNotifiedAt: String?
     let summary: PrdReviewSummary?
@@ -289,6 +304,10 @@ struct Requirement: Codable {
     let detectedSurfaces: DetectedSurfaces?
     let deliveryContext: DeliveryContext?
     let prdReview: PrdReviewState?
+    let productManager: String?
+    let qaOwner: String?
+    let productDoc: String?
+    let minutesUrl: String?
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -320,6 +339,21 @@ struct Requirement: Codable {
         detectedSurfaces = try? fields.decodeIfPresent(DetectedSurfaces.self, forKey: .detectedSurfaces)
         deliveryContext = try? fields.decodeIfPresent(DeliveryContext.self, forKey: .deliveryContext)
         prdReview = try? fields.decodeIfPresent(PrdReviewState.self, forKey: .prdReview)
+        productManager = try? fields.decodeIfPresent(String.self, forKey: .productManager)
+        qaOwner = try? fields.decodeIfPresent(String.self, forKey: .qaOwner)
+        productDoc = try? fields.decodeIfPresent(String.self, forKey: .productDoc)
+        minutesUrl = try? fields.decodeIfPresent(String.self, forKey: .minutesUrl)
+    }
+
+    var effectivePrdUrl: String? {
+        if let u = prdReview?.prdUrl, !u.isEmpty { return u }
+        if let u = productDoc, !u.isEmpty { return u }
+        return nil
+    }
+    var effectivePmName: String? {
+        if let p = prdReview?.pmName, !p.isEmpty { return p }
+        if let p = productManager, !p.isEmpty { return p }
+        return nil
     }
 
     var effectiveDeliveryMode: String {
@@ -345,11 +379,11 @@ struct Requirement: Codable {
     var effectiveSurfaces: DetectedSurfaces {
         let mode = effectiveDeliveryMode
         if let ds = detectedSurfaces {
-            let manual = ds.source == "manual"
+            let strict = ds.source == "manual" || ds.source == "prd_analysis"
             return DetectedSurfaces(
-                java: manual ? ds.java : (mode != "frontend" && ds.java),
-                pc: manual ? ds.pc : (mode != "backend" && ds.pc),
-                rn: manual ? ds.rn : (mode != "backend" && ds.rn),
+                java: strict ? ds.java : (mode != "frontend" && ds.java),
+                pc: strict ? ds.pc : (mode != "backend" && ds.pc),
+                rn: strict ? ds.rn : (mode != "backend" && ds.rn),
                 source: ds.source ?? "meegle"
             )
         }
@@ -376,7 +410,7 @@ struct Requirement: Codable {
     }
     var surfacesCompactLabel: String {
         let s = effectiveSurfaces
-        let parts = [s.java ? "Java" : nil, s.pc ? "PC" : nil, s.rn ? "RN" : nil].compactMap { $0 }
+        let parts = [s.java ? "Java" : nil, s.pc ? "PC" : nil, s.rn ? "APP" : nil].compactMap { $0 }
         return parts.isEmpty ? "待选端" : parts.joined(separator: "+")
     }
 

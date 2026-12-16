@@ -1747,6 +1747,28 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             manualDone.toolTip = "将该需求在本地标记为已完结（保留原步骤真实记录，可随时撤销）"
             heroPrefix.append(manualDone)
         }
+        let ownerParts = [
+            item.effectivePmName.map { "产品：\($0)" },
+            (item.qaOwner?.isEmpty == false) ? "QA：\(item.qaOwner!)" : nil,
+        ].compactMap { $0 }
+        var metaQuickViews: [NSView] = []
+        if !ownerParts.isEmpty {
+            metaQuickViews.append(text(ownerParts.joined(separator: " · "), size: 11, color: .secondaryLabelColor))
+        }
+        if let prdUrl = item.effectivePrdUrl, let url = URL(string: prdUrl) {
+            let btn = ActionButton("PRD ↗") { NSWorkspace.shared.open(url) }
+            btn.isBordered = false; btn.contentTintColor = PanelStyle.blue; btn.font = .systemFont(ofSize: 11, weight: .medium)
+            metaQuickViews.append(btn)
+        }
+        if let minUrl = item.minutesUrl, !minUrl.isEmpty, let url = URL(string: minUrl) {
+            let btn = ActionButton("妙记 ↗") { NSWorkspace.shared.open(url) }
+            btn.isBordered = false; btn.contentTintColor = PanelStyle.teal; btn.font = .systemFont(ofSize: 11, weight: .medium)
+            metaQuickViews.append(btn)
+        }
+        if !metaQuickViews.isEmpty {
+            metaQuickViews.append(spacer())
+            hero.addArrangedSubview(stack(metaQuickViews, horizontal: true, spacing: 8))
+        }
         heroPrefix.append(spacer())
         hero.addArrangedSubview(actionRow(item, prefix: heroPrefix))
         fillWidth(hero); addDocumentView(FrostedSurface(hero, accent: tint, inset: 16, prominent: true))
@@ -3016,10 +3038,16 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let unreplied = sum?.unreplied ?? 0
         let pmReplied = sum?.pmReplied ?? 0
         let resolved = sum?.resolved ?? 0
-        let accent: NSColor = pmReplied > 0 ? PanelStyle.amber : (unreplied > 0 ? PanelStyle.blue : PanelStyle.teal)
+        let passedNoIssues = prd?.verdict == "passed_no_issues" && (sum?.total ?? 0) == 0
+        let prdUrl = item.effectivePrdUrl
+        let pmName = item.effectivePmName
+        let accent: NSColor = passedNoIssues ? PanelStyle.teal : (pmReplied > 0 ? PanelStyle.amber : (unreplied > 0 ? PanelStyle.blue : PanelStyle.teal))
 
         var headViews: [NSView] = [sectionHeading("PRD 点对点评论预审", icon: "text.bubble.fill", color: accent), spacer()]
-        if let url = prd?.prdUrl, !url.isEmpty {
+        if passedNoIssues {
+            headViews.append(ColorBadge("无问题 · 已放行", color: PanelStyle.teal, size: 9))
+        }
+        if let url = prdUrl, !url.isEmpty {
             let link = ActionButton("打开 PRD ↗") {
                 if let target = URL(string: url) { NSWorkspace.shared.open(target) }
             }
@@ -3029,10 +3057,18 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         addDocumentView(stack(headViews, horizontal: true, spacing: 6))
 
         let body = stack(spacing: 8)
-        let pmText = (prd?.pmName?.isEmpty == false) ? "产品：\(prd!.pmName!)\((prd?.pmOpenId?.isEmpty == false) ? " ✓" : "")" : "产品：未绑定"
-        let groupText = (prd?.chatId?.isEmpty == false) ? " · 预审群已就绪" : ""
+        let pmText = (pmName?.isEmpty == false) ? "产研评审产品：\(pmName!)\((prd?.pmOpenId?.isEmpty == false) ? " ✓" : "")" : "产品：待同步"
+        let groupText = (prd?.chatId?.isEmpty == false) ? " · 已建预审群" : ""
         let syncText = prd?.lastSyncedAt.map { " · 同步于 \(compactTimestamp($0))" } ?? ""
         body.addArrangedSubview(text("\(pmText)\(groupText)\(syncText)", size: 11, color: .secondaryLabelColor, lines: 0))
+
+        if passedNoIssues {
+            let note = (prd?.verdictNote?.isEmpty == false) ? prd!.verdictNote! : "PRD 预审无问题，无需评论或拉群，已直接放行。"
+            body.addArrangedSubview(text("✓ \(note)", size: 11, weight: .medium, color: PanelStyle.teal, lines: 0))
+            fillWidth(body)
+            addDocumentView(FrostedSurface(body, accent: accent, inset: 12))
+            return
+        }
 
         let kpiRow = stack([
             ColorBadge("待回复 \(unreplied)", color: unreplied > 0 ? PanelStyle.red : .secondaryLabelColor, size: 10),
@@ -3042,23 +3078,17 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         ], horizontal: true, spacing: 6)
         body.addArrangedSubview(kpiRow)
 
-        let bindBtn = ActionButton("绑定PRD/产品") { [weak self] in self?.promptBindPrdReview(for: item) }
-        bindBtn.chip(PanelStyle.blue, selected: false)
-        let syncBtn = ActionButton("同步评论") { [weak self] in self?.syncPrdCommentsAction(for: item) }
+        let syncBtn = ActionButton("同步评论进度") { [weak self] in self?.syncPrdCommentsAction(for: item) }
         syncBtn.chip(PanelStyle.teal, selected: false)
-        let addBtn = ActionButton("+ 点对点评论") { [weak self] in self?.promptAddPrdComment(for: item) }
-        addBtn.chip(PanelStyle.violet, selected: false)
-        let aiBtn = ActionButton("AI预审指令") { [weak self] in self?.copyPrdAiPrompt(for: item) }
+        let aiBtn = ActionButton("复制AI预审指令") { [weak self] in self?.copyPrdAiPrompt(for: item) }
         aiBtn.chip(.secondaryLabelColor, selected: false)
-        let notifyBtn = ActionButton("拉群@产品") { [weak self] in self?.notifyPrdPmAction(for: item) }
-        notifyBtn.chip(PanelStyle.amber, selected: pmReplied == 0 && unreplied > 0)
-        body.addArrangedSubview(stack([bindBtn, syncBtn, addBtn, aiBtn, notifyBtn, spacer()], horizontal: true, spacing: 5))
+        body.addArrangedSubview(stack([syncBtn, aiBtn, spacer()], horizontal: true, spacing: 6))
 
         let comments = prd?.comments ?? []
         if comments.isEmpty {
-            let emptyMsg = (prd?.prdUrl?.isEmpty == false)
-                ? "暂无评论记录；可点「AI预审指令」让 AI 逐行定位打点对点评论，或点「同步评论」拉取最新回复。"
-                : "点击「绑定PRD/产品」录入飞书 PRD 链接与产品姓名后，即可打点对点评论、跟踪二次确认进度并拉群 @产品。"
+            let emptyMsg = (prdUrl?.isEmpty == false)
+                ? "AI 预审发现问题时会自动打点对点评论并拉群 @产品；若无问题则直接标记放行。"
+                : "尚未同步到飞书 PRD 链接，点击刷新需求后自动拉取。"
             body.addArrangedSubview(text(emptyMsg, size: 11, color: .secondaryLabelColor, lines: 0))
         } else {
             for c in comments.prefix(6) {
@@ -3118,7 +3148,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     }
 
     private func syncPrdCommentsAction(for item: Requirement) {
-        if item.prdReview?.prdUrl?.isEmpty ?? true {
+        if item.effectivePrdUrl?.isEmpty ?? true {
             promptBindPrdReview(for: item)
             return
         }
@@ -3262,13 +3292,15 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             rowViews.append(btn)
         }
         rowViews.append(text("端", size: 10, weight: .medium, color: .secondaryLabelColor))
-        let surfaceItems: [(String, Bool)] = [("Java", surfaces.java), ("PC", surfaces.pc), ("RN", surfaces.rn)]
+        let surfaceItems: [(String, Bool)] = [("Java", surfaces.java), ("PC", surfaces.pc), ("APP", surfaces.rn)]
         for (label, enabled) in surfaceItems {
             let btn = ActionButton(enabled ? "✓ \(label)" : label) { [weak self] in
+                let nextApp = label == "APP" ? !surfaces.rn : surfaces.rn
                 let next: [String: Bool] = [
                     "java": label == "Java" ? !surfaces.java : surfaces.java,
                     "pc": label == "PC" ? !surfaces.pc : surfaces.pc,
-                    "rn": label == "RN" ? !surfaces.rn : surfaces.rn,
+                    "rn": nextApp,
+                    "app": nextApp,
                 ]
                 self?.updateDeliveryProfile(for: item, deliveryMode: nil, surfaces: next)
             }
