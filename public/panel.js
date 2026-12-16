@@ -735,7 +735,7 @@ function renderReleaseOverviewPane() {
 
   if (sum.configItems?.length) {
     parts.push(`
-      <div class="section-title">⚙ Nacos / 灰度配置清单（${sum.configItems.length}）</div>
+      <div class="section-title">⚙ 轻舟配置确认清单（${sum.configItems.length}）</div>
       <div class="sub-list">
         ${sum.configItems.map((entry) => `
           <div class="sub-item">

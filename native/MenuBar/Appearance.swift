@@ -10,13 +10,14 @@ enum PanelStyle {
         let screenHeight = NSScreen.main?.visibleFrame.height ?? 900
         return NSSize(width: width, height: min(800, floor(screenHeight - 44)))
     }
-    static let blue = adaptive(0x2469D8, 0x94BCFF)
-    static let teal = adaptive(0x287F76, 0x85CDBE)
-    static let violet = adaptive(0x626E93, 0xB1BDDE)
-    static let amber = adaptive(0x986218, 0xF2C678)
-    static let red = adaptive(0xC43D3D, 0xF28B82)
-    static let ink = adaptive(0x203646, 0xF2F6FA)
-    static let base = adaptive(0xE7F0F6, 0x1B2D3B)
+    // Stitch Precision Studio Palette (Light / Obsidian Dark)
+    static let blue = adaptive(0x2563EB, 0x3B82F6)
+    static let teal = adaptive(0x059669, 0x10B981)
+    static let violet = adaptive(0x4F46E5, 0x818CF8)
+    static let amber = adaptive(0xD97706, 0xF59E0B)
+    static let red = adaptive(0xDC2626, 0xEF4444)
+    static let ink = adaptive(0x0F172A, 0xF1F5F9)
+    static let base = adaptive(0xEEF2F7, 0x0B101A)
 
     static func rgb(_ value: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255, green: CGFloat((value >> 8) & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: alpha)
@@ -139,22 +140,22 @@ final class FrostedSurface: NSView {
             let shadow = NSShadow(); shadow.shadowColor = PanelStyle.rgb(0x102D47, alpha: dark ? 0.20 : 0.09)
             shadow.shadowBlurRadius = 8; shadow.shadowOffset = NSSize(width: 0, height: -3); shadow.set()
         }
-        let base = dark ? PanelStyle.rgb(0x243C4C) : NSColor.white
-        base.withAlphaComponent(opaque ? 1 : selected ? 0.88 : prominent ? 0.76 : 0.42).setFill(); path.fill()
+        let base = dark ? PanelStyle.rgb(0x141C2B) : NSColor.white
+        base.withAlphaComponent(opaque ? 1 : selected ? 0.94 : prominent ? 0.88 : 0.62).setFill(); path.fill()
         NSGraphicsContext.restoreGraphicsState()
         if !opaque {
             if selected {
-                PanelStyle.blue.withAlphaComponent(dark ? 0.12 : 0.06).setFill(); path.fill()
+                PanelStyle.blue.withAlphaComponent(dark ? 0.14 : 0.07).setFill(); path.fill()
             } else {
-                NSGradient(starting: accent.withAlphaComponent(dark ? 0.025 : 0.015), ending: NSColor.white.withAlphaComponent(dark ? 0.055 : 0.28))?.draw(in: path, angle: 90)
+                NSGradient(starting: accent.withAlphaComponent(dark ? 0.035 : 0.015), ending: NSColor.white.withAlphaComponent(dark ? 0.03 : 0.25))?.draw(in: path, angle: 90)
             }
         }
         if selected {
-            PanelStyle.blue.withAlphaComponent(dark ? 0.85 : 0.75).setStroke()
-            path.lineWidth = 1.6; path.stroke()
+            PanelStyle.blue.withAlphaComponent(dark ? 0.72 : 0.65).setStroke()
+            path.lineWidth = 1.4; path.stroke()
         } else {
-            (dark ? NSColor.white.withAlphaComponent(prominent ? 0.22 : 0.12) : NSColor.white.withAlphaComponent(0.88)).setStroke()
-            path.lineWidth = 0.8; path.stroke()
+            (dark ? PanelStyle.rgb(0x94A3B8, alpha: prominent ? 0.22 : 0.13) : PanelStyle.rgb(0x0F172A, alpha: prominent ? 0.12 : 0.07)).setStroke()
+            path.lineWidth = 0.9; path.stroke()
         }
         if prominent && !selected {
             let edge = NSBezierPath(); edge.move(to: NSPoint(x: 20, y: rect.maxY - 0.5)); edge.line(to: NSPoint(x: bounds.width - 20, y: rect.maxY - 0.5))
@@ -182,8 +183,12 @@ final class ColorBadge: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
-        color.withAlphaComponent(0.11).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
+        color.withAlphaComponent(0.14).setFill()
+        path.fill()
+        color.withAlphaComponent(0.28).setStroke()
+        path.lineWidth = 0.6
+        path.stroke()
     }
 }
 

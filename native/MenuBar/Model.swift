@@ -178,6 +178,67 @@ struct LocalArtifact: Codable {
 struct RequirementSource: Codable { let url: String; let recordedAt: String? }
 struct GroupedRequirement: Codable { let id: String; let title: String; let url: String; let versions: [String] }
 struct IterationMembership: Codable { let status: String; let version: String; let checkedAt: String?; let reason: String? }
+struct DetectedSurfaces: Codable, Equatable {
+    let java: Bool
+    let pc: Bool
+    let rn: Bool
+    let source: String?
+
+    init(java: Bool, pc: Bool, rn: Bool, source: String? = nil) {
+        self.java = java; self.pc = pc; self.rn = rn; self.source = source
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        java = try fields.decodeIfPresent(Bool.self, forKey: .java) ?? true
+        pc = try fields.decodeIfPresent(Bool.self, forKey: .pc) ?? false
+        rn = try fields.decodeIfPresent(Bool.self, forKey: .rn) ?? false
+        source = try fields.decodeIfPresent(String.self, forKey: .source)
+    }
+}
+struct DeliveryContextTask: Codable {
+    let application: String?
+    let ownerSide: String?
+    let branchName: String?
+}
+struct DeliveryContext: Codable {
+    let tasks: [DeliveryContextTask]?
+}
+struct PrdReviewSummary: Codable {
+    let total: Int?
+    let unreplied: Int?
+    let pmReplied: Int?
+    let resolved: Int?
+}
+struct PrdReply: Codable {
+    let replyId: String?
+    let userId: String?
+    let userName: String?
+    let createTime: String?
+    let text: String?
+}
+struct PrdComment: Codable {
+    let commentId: String
+    let quote: String?
+    let tag: String?
+    let content: String?
+    let isWhole: Bool?
+    let isSolved: Bool?
+    let replyCount: Int?
+    let state: String?
+    let latestReply: PrdReply?
+}
+struct PrdReviewState: Codable {
+    let prdUrl: String?
+    let pmName: String?
+    let pmOpenId: String?
+    let chatId: String?
+    let chatName: String?
+    let lastSyncedAt: String?
+    let lastNotifiedAt: String?
+    let summary: PrdReviewSummary?
+    let comments: [PrdComment]?
+}
 
 // Delivery records may use repository names/paths or richer observations.
 // Normalize only the native display value; the source record stays intact.
@@ -224,6 +285,10 @@ struct Requirement: Codable {
     let iterationMembership: IterationMembership?
     let manualCompletion: ManualCompletion?
     let releaseMeta: ReleaseMeta?
+    let deliveryMode: String?
+    let detectedSurfaces: DetectedSurfaces?
+    let deliveryContext: DeliveryContext?
+    let prdReview: PrdReviewState?
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -251,6 +316,68 @@ struct Requirement: Codable {
         iterationMembership = try fields.decodeIfPresent(IterationMembership.self, forKey: .iterationMembership)
         manualCompletion = try fields.decodeIfPresent(ManualCompletion.self, forKey: .manualCompletion)
         releaseMeta = try fields.decodeIfPresent(ReleaseMeta.self, forKey: .releaseMeta)
+        deliveryMode = try? fields.decodeIfPresent(String.self, forKey: .deliveryMode)
+        detectedSurfaces = try? fields.decodeIfPresent(DetectedSurfaces.self, forKey: .detectedSurfaces)
+        deliveryContext = try? fields.decodeIfPresent(DeliveryContext.self, forKey: .deliveryContext)
+        prdReview = try? fields.decodeIfPresent(PrdReviewState.self, forKey: .prdReview)
+    }
+
+    var effectiveDeliveryMode: String {
+        if deliveryMode == "backend" || deliveryMode == "frontend" || deliveryMode == "fullstack" {
+            return deliveryMode!
+        }
+        return "fullstack"
+    }
+    var deliveryModeLabel: String {
+        switch effectiveDeliveryMode {
+        case "backend": return "纯后端协同"
+        case "frontend": return "纯前端自研"
+        default: return "全栈自闭环"
+        }
+    }
+    var deliveryModeShortLabel: String {
+        switch effectiveDeliveryMode {
+        case "backend": return "纯后端"
+        case "frontend": return "纯前端"
+        default: return "全栈"
+        }
+    }
+    var effectiveSurfaces: DetectedSurfaces {
+        let mode = effectiveDeliveryMode
+        if let ds = detectedSurfaces {
+            let manual = ds.source == "manual"
+            return DetectedSurfaces(
+                java: manual ? ds.java : (mode != "frontend" && ds.java),
+                pc: manual ? ds.pc : (mode != "backend" && ds.pc),
+                rn: manual ? ds.rn : (mode != "backend" && ds.rn),
+                source: ds.source ?? "meegle"
+            )
+        }
+        if let tasks = deliveryContext?.tasks, !tasks.isEmpty {
+            var java = false, pc = false, rn = false
+            for t in tasks {
+                let side = (t.ownerSide ?? "").uppercased()
+                let app = (t.application ?? "").lowercased()
+                if side == "BACKEND" { java = true }
+                else if side == "PC" || matchesRegex(app, "web|admin|pc") { pc = true }
+                else if side == "APP" || matchesRegex(app, "rn|app|mobile|mini") { rn = true }
+                else { java = true }
+            }
+            return DetectedSurfaces(java: java, pc: pc, rn: rn, source: "efficiency_mcp")
+        }
+        let hasRnHint = matchesRegex(title, "\\bRN\\b|APP|移动端|掌柜|小程序|手持", caseInsensitive: true)
+        let isTechOnly = matchesRegex(title, "【技术需求】|冷数据归档|对外接口|埋点")
+        return DetectedSurfaces(
+            java: mode != "frontend",
+            pc: mode != "backend" && (!isTechOnly || mode == "frontend"),
+            rn: mode != "backend" && hasRnHint,
+            source: "inferred"
+        )
+    }
+    var surfacesCompactLabel: String {
+        let s = effectiveSurfaces
+        let parts = [s.java ? "Java" : nil, s.pc ? "PC" : nil, s.rn ? "RN" : nil].compactMap { $0 }
+        return parts.isEmpty ? "待选端" : parts.joined(separator: "+")
     }
 
     var allVersions: [String] {
@@ -273,7 +400,7 @@ struct Requirement: Codable {
     }
     func effectiveClient(default fallback: ClientID) -> ClientID { boundClient ?? fallback }
 
-    private static let exemptableStepKeys: Set<String> = ["designFormat", "releasePrep", "prodVerify"]
+    private static let exemptableStepKeys: Set<String> = ["designFormat", "curl", "releasePrep", "prodVerify"]
 
     func exemptCount(_ workflow: [WorkflowStep]) -> Int {
         workflow.filter {
@@ -376,7 +503,8 @@ struct Requirement: Codable {
         let stepMeta = state.focusStepKey.flatMap { key in workflow.first { $0.key == key } }
         let pointer = stepMeta?.reference.map { "仅加载当前步骤 `iteration-delivery/\($0)`" } ?? "按需加载 `iteration-delivery` 对应步骤 reference"
         let tierLine = stepMeta?.tierShortLabel.map { "- 执行层级：\($0)（\(stepMeta?.tierLabel ?? "")）\(stepMeta?.verificationGate.map { "；验收门禁：\($0)" } ?? "")。\n" } ?? ""
-        let context = "- 当前状态：\(state.stage)；下一步：\(state.nextAction)\(blocker)。\n- 唯一规则源：使用 `iteration-delivery`，\(pointer)。\n\(tierLine)"
+        let modeLine = "- 交付形态：\(deliveryModeLabel)｜本人负责端：\(surfacesCompactLabel)。\n"
+        let context = modeLine + "- 当前状态：\(state.stage)；下一步：\(state.nextAction)\(blocker)。\n- 唯一规则源：使用 `iteration-delivery`，\(pointer)。\n\(tierLine)"
         return "[迭代工作台 · 继续] 需求「\(title)」（\(id)，SOM-\(version)）\n" + groupContext + context + deliveryFallbackPrompt
     }
 
@@ -430,19 +558,19 @@ struct DerivedRequirementState: Equatable {
 }
 
 private let defaultNextActions: [String: String] = [
-    "sync": "先关联或创建需求原会话，核对需求范围与迭代归属。",
-    "confirm": "逐项澄清业务与实现问题并配具体例子，确认后生成飞书设计文档。",
-    "documents": "按步骤讲解飞书文档并逐项确认，全部确认后精简定稿。",
+    "sync": "先关联或创建需求原会话，核对需求范围、迭代归属与涉及端（Java/PC/RN）。",
+    "confirm": "图文结合+白话举例逐项澄清前后端业务与实现问题，确认后生成飞书设计文档。",
+    "documents": "按步骤讲解全栈设计与共享 API 契约文档并逐项确认，全部确认后精简定稿。",
     "designFormat": "将已确认定稿交给 Qoder 使用 xlb-design-doc 整理原飞书设计文档。",
-    "branch": "核对涉及仓库，准备需求分支与工作目录。",
-    "implement": "完成代码实现、本地验证与必要的测试环境 SQL。",
-    "review": "先运行 wb review 生成 OCR 确定性文件与规则包，再由 Qoder（GLM-5.4）审查一次并记录采纳依据。",
-    "deploy": "合并迭代分支并核对测试环境部署版本与健康状态。",
-    "curl": "使用有效测试 Token 完成 curl 接口验证并留档。",
-    "ready": "重读本需求当前迭代前端节点；前端已完成时核对测试入口与本人已发布冒烟用例。",
-    "cases": "登录测试网页执行已分配给蔡敏的研发冒烟用例，回填正文截图并刷新核实。",
+    "branch": "通过轻舟 MCP 一次性准备 BACKEND + PC/APP 分支与工作目录并绑定本轮迭代。",
+    "implement": "按共享 API 契约完成 Java 后端与 PC/RN 前端实现、本地单测/构建及测试 SQL。",
+    "review": "先运行 wb review 生成 OCR 审查包（含 JPA 脏检查）并核对前端契约对齐，交 Qoder（GLM-5.4）审查一次。",
+    "deploy": "轻舟 MCP 先发后端 test → 切泳道 → 发前端 test/本地代理联调并核对健康状态。",
+    "curl": "使用工作台今日测试 Token 完成 curl 接口验证并留档（纯前端可免检）。",
+    "ready": "核对前后端泳道联调打通与坚果「研发冒烟」本人已发布用例清单（纯后端则核对飞书前端节点）。",
+    "cases": "登录测试网页/端上入口执行已分配给蔡敏的研发冒烟用例，免弹窗贴图回填并刷新核实。",
     "qa": "核对本需求当前迭代的飞书“QA测试”节点；明确已完成后进入上线前准备。",
-    "releasePrep": "核对上线前 SQL/DMS 工单、Nacos/灰度配置、依赖发布顺序与回滚预案（无前置变更可一键免检）。",
+    "releasePrep": "核对上线前 SQL/DMS、轻舟配置确认、前后端发布顺序与回滚预案（无前置变更可一键免检）。",
     "prodVerify": "正式上线后执行 DMS 只读核数与 Grafana 巡检，或确认无需线上核验（免检）。",
 ]
 
@@ -466,7 +594,7 @@ extension Requirement {
     func isStepResolved(_ key: String) -> Bool {
         guard let record = steps?[key] else { return false }
         if record.status == "done" { return true }
-        let exemptable: Set<String> = ["designFormat", "releasePrep", "prodVerify"]
+        let exemptable: Set<String> = ["designFormat", "curl", "releasePrep", "prodVerify"]
         return exemptable.contains(key) && record.status == "exempt" && !(record.evidence?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
@@ -581,9 +709,14 @@ extension Requirement {
         let blockerLabel: String?
         let blockerReason: String?
 
+        let mode = effectiveDeliveryMode
+        let explicitFrontendWait = matchesRegex(combined, "等前端|等待前端|前端节点未完成|前端.*进行中")
         if threadId == nil {
             blockerKind = .ready; blockerLabel = "待创建会话"; blockerReason = nil
-        } else if focusKey == "ready" && (isWaiting || matchesRegex(combined, "前端|APP开发|前端节点")) {
+        } else if focusKey == "ready" && (
+            (mode == "backend" && (isWaiting || matchesRegex(combined, "前端|APP开发|前端节点"))) ||
+            (mode != "backend" && isWaiting && explicitFrontendWait)
+        ) {
             blockerKind = .frontend; blockerLabel = "等前端"; blockerReason = activeNote.isEmpty ? effectiveNext : activeNote
         } else if focusKey == "qa" && (isWaiting || matchesRegex(combined, "QA|测试收尾")) {
             blockerKind = .qa; blockerLabel = "等 QA"; blockerReason = activeNote.isEmpty ? effectiveNext : activeNote
@@ -601,7 +734,7 @@ extension Requirement {
             }
         } else if matchesRegex(combined, "等待.*(用户|本人|你)确认|待确认") {
             blockerKind = .confirm; blockerLabel = "等你确认"; blockerReason = activeNote.isEmpty ? effectiveNext : activeNote
-        } else if matchesRegex(combined, "等前端|等待前端|前端.*(未完成|进行中|开发)") {
+        } else if explicitFrontendWait && (mode == "backend" || isWaiting) {
             blockerKind = .frontend; blockerLabel = "等前端"; blockerReason = activeNote.isEmpty ? effectiveNext : activeNote
         } else if matchesRegex(combined, "等待\\s*QA|等\\s*QA|QA测试未开始") {
             blockerKind = .qa; blockerLabel = "等 QA"; blockerReason = activeNote.isEmpty ? effectiveNext : activeNote

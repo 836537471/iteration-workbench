@@ -651,7 +651,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         iterationPicker.widthAnchor.constraint(equalToConstant: 168).isActive = true
         let refreshButton = ActionButton("刷新需求") { [weak self] in self?.syncRequirements() }
         refreshButton.chip(PanelStyle.blue, selected: false)
-        refreshButton.toolTip = "从已登录 Chrome 同步当前迭代需求"
+        refreshButton.toolTip = "通过轻舟 MCP / Meegle 同步当前迭代需求"
         updateWorkbenchButton.chip(PanelStyle.teal, selected: false)
         updateWorkbenchButton.toolTip = "手动拉取最新工作台代码，按需热重启或重编菜单栏应用"
         updateWorkbenchButton.handler = { [weak self] in self?.triggerSelfUpdate(force: false) }
@@ -1531,6 +1531,16 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         if let boundClient = item.boundClient {
             rowViews.append(ColorBadge(boundClient.shortLabel, color: clientColor(boundClient), size: 9))
         }
+        let surfaceBadgeText = item.effectiveDeliveryMode == "backend"
+            ? "纯后端"
+            : "\(item.deliveryModeShortLabel)·\(item.surfacesCompactLabel)"
+        let surfaceBadgeColor: NSColor = item.effectiveDeliveryMode == "frontend" ? PanelStyle.violet : (item.effectiveDeliveryMode == "backend" ? .secondaryLabelColor : PanelStyle.blue)
+        rowViews.append(ColorBadge(surfaceBadgeText, color: surfaceBadgeColor, size: 9))
+        if let pmRep = item.prdReview?.summary?.pmReplied, pmRep > 0 {
+            rowViews.append(ColorBadge("PRD待确认 \(pmRep)", color: PanelStyle.amber, size: 9))
+        } else if let unrep = item.prdReview?.summary?.unreplied, unrep > 0 {
+            rowViews.append(ColorBadge("PRD待回复 \(unrep)", color: PanelStyle.red, size: 9))
+        }
         if item.manualCompletion != nil {
             rowViews.append(ColorBadge("人工完结", color: PanelStyle.teal, size: 9))
         } else if item.hasReleaseConflict {
@@ -1702,6 +1712,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         progress.setAccessibilityLabel("\(item.doneCount(workflow))/\(workflow.count) 步已核对")
         let progressRow = stack([progress, text("\(item.doneCount(workflow))/\(workflow.count)", size: 12, weight: .medium, color: PanelStyle.blue)], horizontal: true)
         let hero = stack([top, title, stage, progressRow], spacing: 10)
+        if item.inIteration {
+            hero.addArrangedSubview(deliveryProfileBar(for: item))
+        }
         if item.exemptCount(workflow) > 0 { hero.addArrangedSubview(text("含 \(item.exemptCount(workflow)) 步历史免补跑，依据可展开查看", size: 11, color: .secondaryLabelColor)) }
         if !derived.staleFields.isEmpty {
             hero.addArrangedSubview(text("已按当前步骤与阻塞状态自动校正过期摘要文案", size: 10, color: .secondaryLabelColor))
@@ -1778,6 +1791,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             }
         }
 
+        renderPrdReviewSection(item)
         renderReleaseSection(item)
         renderCodeAndPreflightSection(item)
 
@@ -2979,7 +2993,8 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         menu.addItem(.separator())
         let autoComposeTitle = AXIsProcessTrusted() ? "自动新建会话并预填（已生效）" : "授权自动新建会话并预填（未生效）…"
         for (title, action) in [
-            ("同步飞书需求", #selector(syncRequirements)),
+            ("打开全栈网页端 (V2) ↗", #selector(openWebV2)),
+            ("同步迭代需求 (MCP)", #selector(syncRequirements)),
             ("一键更新工作台", #selector(runManualSelfUpdate)),
             ("强制重编并更新工作台", #selector(runForceSelfUpdate)),
             ("网关使用记录 ↗", #selector(openGatewayUsage)),
@@ -2995,9 +3010,314 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.minY), in: more)
     }
 
+    private func renderPrdReviewSection(_ item: Requirement) {
+        let prd = item.prdReview
+        let sum = prd?.summary
+        let unreplied = sum?.unreplied ?? 0
+        let pmReplied = sum?.pmReplied ?? 0
+        let resolved = sum?.resolved ?? 0
+        let accent: NSColor = pmReplied > 0 ? PanelStyle.amber : (unreplied > 0 ? PanelStyle.blue : PanelStyle.teal)
+
+        var headViews: [NSView] = [sectionHeading("PRD 点对点评论预审", icon: "text.bubble.fill", color: accent), spacer()]
+        if let url = prd?.prdUrl, !url.isEmpty {
+            let link = ActionButton("打开 PRD ↗") {
+                if let target = URL(string: url) { NSWorkspace.shared.open(target) }
+            }
+            link.isBordered = false; link.contentTintColor = PanelStyle.blue; link.font = .systemFont(ofSize: 11, weight: .medium)
+            headViews.append(link)
+        }
+        addDocumentView(stack(headViews, horizontal: true, spacing: 6))
+
+        let body = stack(spacing: 8)
+        let pmText = (prd?.pmName?.isEmpty == false) ? "产品：\(prd!.pmName!)\((prd?.pmOpenId?.isEmpty == false) ? " ✓" : "")" : "产品：未绑定"
+        let groupText = (prd?.chatId?.isEmpty == false) ? " · 预审群已就绪" : ""
+        let syncText = prd?.lastSyncedAt.map { " · 同步于 \(compactTimestamp($0))" } ?? ""
+        body.addArrangedSubview(text("\(pmText)\(groupText)\(syncText)", size: 11, color: .secondaryLabelColor, lines: 0))
+
+        let kpiRow = stack([
+            ColorBadge("待回复 \(unreplied)", color: unreplied > 0 ? PanelStyle.red : .secondaryLabelColor, size: 10),
+            ColorBadge("产品已回复·待二次确认 \(pmReplied)", color: pmReplied > 0 ? PanelStyle.amber : .secondaryLabelColor, size: 10),
+            ColorBadge("已解决 \(resolved)", color: resolved > 0 ? PanelStyle.teal : .secondaryLabelColor, size: 10),
+            spacer(),
+        ], horizontal: true, spacing: 6)
+        body.addArrangedSubview(kpiRow)
+
+        let bindBtn = ActionButton("绑定PRD/产品") { [weak self] in self?.promptBindPrdReview(for: item) }
+        bindBtn.chip(PanelStyle.blue, selected: false)
+        let syncBtn = ActionButton("同步评论") { [weak self] in self?.syncPrdCommentsAction(for: item) }
+        syncBtn.chip(PanelStyle.teal, selected: false)
+        let addBtn = ActionButton("+ 点对点评论") { [weak self] in self?.promptAddPrdComment(for: item) }
+        addBtn.chip(PanelStyle.violet, selected: false)
+        let aiBtn = ActionButton("AI预审指令") { [weak self] in self?.copyPrdAiPrompt(for: item) }
+        aiBtn.chip(.secondaryLabelColor, selected: false)
+        let notifyBtn = ActionButton("拉群@产品") { [weak self] in self?.notifyPrdPmAction(for: item) }
+        notifyBtn.chip(PanelStyle.amber, selected: pmReplied == 0 && unreplied > 0)
+        body.addArrangedSubview(stack([bindBtn, syncBtn, addBtn, aiBtn, notifyBtn, spacer()], horizontal: true, spacing: 5))
+
+        let comments = prd?.comments ?? []
+        if comments.isEmpty {
+            let emptyMsg = (prd?.prdUrl?.isEmpty == false)
+                ? "暂无评论记录；可点「AI预审指令」让 AI 逐行定位打点对点评论，或点「同步评论」拉取最新回复。"
+                : "点击「绑定PRD/产品」录入飞书 PRD 链接与产品姓名后，即可打点对点评论、跟踪二次确认进度并拉群 @产品。"
+            body.addArrangedSubview(text(emptyMsg, size: 11, color: .secondaryLabelColor, lines: 0))
+        } else {
+            for c in comments.prefix(6) {
+                let state = c.state ?? (c.isSolved == true ? "resolved" : "unreplied")
+                let stColor: NSColor = state == "resolved" ? PanelStyle.teal : (state == "pm_replied" ? PanelStyle.amber : PanelStyle.red)
+                let stText = state == "resolved" ? "已解决" : (state == "pm_replied" ? "产品已回复·待确认" : "待产品回复")
+                let itemStack = stack(spacing: 4)
+                var cHead: [NSView] = [
+                    ColorBadge(c.tag?.isEmpty == false ? c.tag! : "点对点评论", color: stColor, size: 9),
+                    text(stText, size: 10, weight: .semibold, color: stColor),
+                    spacer(),
+                ]
+                if state != "resolved" {
+                    let solveBtn = ActionButton("✓ 二次确认解决") { [weak self] in
+                        self?.resolvePrdCommentAction(for: item, commentId: c.commentId, isWhole: c.isWhole == true)
+                    }
+                    solveBtn.chip(PanelStyle.teal, selected: state == "pm_replied")
+                    solveBtn.font = .systemFont(ofSize: 10, weight: .semibold)
+                    cHead.append(solveBtn)
+                }
+                itemStack.addArrangedSubview(stack(cHead, horizontal: true, spacing: 6))
+                if let quote = c.quote, !quote.isEmpty {
+                    itemStack.addArrangedSubview(text("“\(quote)”", size: 10, color: .secondaryLabelColor, lines: 2))
+                }
+                if let content = c.content, !content.isEmpty {
+                    itemStack.addArrangedSubview(text(content, size: 11, color: PanelStyle.ink, lines: 3))
+                }
+                if let replyText = c.latestReply?.text, !replyText.isEmpty {
+                    let who = (c.latestReply?.userName?.isEmpty == false) ? c.latestReply!.userName! : "产品回复"
+                    itemStack.addArrangedSubview(text("↳ \(who)：\(replyText)", size: 11, weight: .medium, color: PanelStyle.blue, lines: 3))
+                }
+                fillWidth(itemStack)
+                body.addArrangedSubview(FrostedSurface(itemStack, accent: stColor, inset: 8))
+            }
+        }
+
+        fillWidth(body)
+        addDocumentView(FrostedSurface(body, accent: accent, inset: 12))
+    }
+
+    private func promptBindPrdReview(for item: Requirement) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "绑定飞书 PRD 与对应产品"
+        alert.informativeText = "绑定后支持同步局部评论进度、打点对点评论以及一键建群 @产品。"
+        let (r1, urlField) = makeLabeledField(label: "飞书 PRD 文档链接（/wiki/ 或 /docx/）", initial: item.prdReview?.prdUrl, placeholder: "https://gaor4awyz1u.feishu.cn/wiki/...")
+        let (r2, pmField) = makeLabeledField(label: "对应产品姓名（自动查飞书 open_id）", initial: item.prdReview?.pmName, placeholder: "如：林晓峰")
+        let accessory = stack([r1, r2], spacing: 8)
+        accessory.frame = NSRect(x: 0, y: 0, width: 340, height: 110)
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "保存绑定")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let prdUrl = urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pmName = pmField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        runPrdBridgeAction("savePrdReview", fields: ["id": item.id, "prdUrl": prdUrl, "pmName": pmName], pendingNotice: "正在保存并解析产品通讯录…")
+    }
+
+    private func syncPrdCommentsAction(for item: Requirement) {
+        if item.prdReview?.prdUrl?.isEmpty ?? true {
+            promptBindPrdReview(for: item)
+            return
+        }
+        runPrdBridgeAction("syncPrdComments", fields: ["id": item.id], pendingNotice: "正在同步飞书 PRD 评论与回复进度…")
+    }
+
+    private func promptAddPrdComment(for item: Requirement) {
+        if item.prdReview?.prdUrl?.isEmpty ?? true {
+            showNotice("请先点击「绑定PRD/产品」录入飞书 PRD 链接。", warning: true)
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "添加 PRD 点对点评论"
+        alert.informativeText = "填入原文片段可精准锚定到对应行（局部划词评论），格式自动规范为【分类】描述 + 建议。"
+        let (r1, tagField) = makeLabeledField(label: "问题分类标签", initial: "【待确认·口径不一致】", placeholder: "【出参缺关键字段】")
+        let (r2, quoteField) = makeLabeledField(label: "PRD 原文行/划词片段（锚定位置）", initial: nil, placeholder: "如：货补消耗优先级引擎（8级）")
+        let (r3, probField) = makeLabeledField(label: "准确问题描述", initial: nil, placeholder: "说明缺失字段或前后矛盾点")
+        let (r4, sugField) = makeLabeledField(label: "明确建议方案", initial: nil, placeholder: "给出可执行建议或默认值")
+        let accessory = stack([r1, r2, r3, r4], spacing: 8)
+        accessory.frame = NSRect(x: 0, y: 0, width: 360, height: 215)
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "提交评论")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let problem = probField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !problem.isEmpty else { showNotice("请先填写准确问题描述。", warning: true); return }
+        runPrdBridgeAction("addPrdComment", fields: [
+            "id": item.id,
+            "tag": tagField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            "quote": quoteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            "problem": problem,
+            "suggestion": sugField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            "mentionPm": true,
+        ], pendingNotice: "正在向飞书 PRD 提交点对点评论…")
+    }
+
+    private func resolvePrdCommentAction(for item: Requirement, commentId: String, isWhole: Bool) {
+        let note = isWhole ? "" : "研发已二次确认，按此口径落地。"
+        runPrdBridgeAction("resolvePrdComment", fields: ["id": item.id, "commentId": commentId, "confirmNote": note], pendingNotice: "正在标记该条 PRD 评论已二次确认解决…")
+    }
+
+    private func copyPrdAiPrompt(for item: Requirement) {
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> String in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("prdAiPrompt", fields: ["id": item.id])
+                let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                return obj?["prompt"] as? String ?? ""
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let prompt) where !prompt.isEmpty:
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(prompt, forType: .string)
+                    let msg = "已复制 AI 点对点 PRD 预审指令，可直接粘贴给 Antigravity / Qoder。"
+                    self.showNotice(msg); FloatingToast.show(msg)
+                case .success:
+                    self.showNotice("生成 AI 预审指令失败。", warning: true)
+                case .failure(let error):
+                    self.showNotice("生成 AI 预审指令失败：\(error.localizedDescription)", warning: true)
+                }
+            }
+        }
+    }
+
+    private func notifyPrdPmAction(for item: Requirement) {
+        if item.prdReview?.prdUrl?.isEmpty ?? true || item.prdReview?.pmName?.isEmpty ?? true {
+            showNotice("请先绑定飞书 PRD 链接和对应产品姓名。", warning: true)
+            promptBindPrdReview(for: item)
+            return
+        }
+        let bridge = self.bridge, workspace = configuration.workspace
+        showNotice("正在准备拉群与 @产品 消息预览…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let previewResult = Result { () -> [String: Any] in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("notifyPrdPm", fields: ["id": item.id, "dryRun": true])
+                return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                switch previewResult {
+                case .failure(let error):
+                    self.showNotice("准备拉群预览失败：\(error.localizedDescription)", warning: true)
+                case .success(let preview):
+                    let pmName = preview["pmName"] as? String ?? (item.prdReview?.pmName ?? "产品")
+                    let chatName = preview["chatName"] as? String ?? "PRD预审群"
+                    let willCreate = preview["willCreateGroup"] as? Bool ?? false
+                    let msgText = preview["messageText"] as? String ?? ""
+                    let alert = NSAlert()
+                    alert.alertStyle = .informational
+                    alert.messageText = willCreate ? "确认新建飞书群并 @\(pmName)？" : "确认在群「\(chatName)」中 @\(pmName)？"
+                    alert.informativeText = msgText
+                    alert.addButton(withTitle: "确认发送")
+                    alert.addButton(withTitle: "取消")
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    self.runPrdBridgeAction("notifyPrdPm", fields: ["id": item.id, "dryRun": false], pendingNotice: "正在飞书拉群并 @\(pmName)…")
+                }
+            }
+        }
+    }
+
+    private func runPrdBridgeAction(_ action: String, fields: [String: Any], pendingNotice: String) {
+        showNotice(pendingNotice)
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> String in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request(action, fields: fields)
+                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                return obj?["message"] as? String ?? "操作已完成"
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let msg):
+                    self.refresh(includeBridge: false)
+                    self.showNotice(msg)
+                    FloatingToast.show(msg)
+                case .failure(let error):
+                    self.showNotice("PRD 预审操作失败：\(error.localizedDescription)", warning: true)
+                }
+            }
+        }
+    }
+
+    private func deliveryProfileBar(for item: Requirement) -> NSView {
+        let mode = item.effectiveDeliveryMode
+        let surfaces = item.effectiveSurfaces
+        let modeItems: [(String, String)] = [("fullstack", "全栈"), ("backend", "纯后端"), ("frontend", "纯前端")]
+        var rowViews: [NSView] = [text("形态", size: 10, weight: .medium, color: .secondaryLabelColor)]
+        for (key, label) in modeItems {
+            let btn = ActionButton(label) { [weak self] in
+                self?.updateDeliveryProfile(for: item, deliveryMode: key, surfaces: nil)
+            }
+            btn.chip(key == "frontend" ? PanelStyle.violet : PanelStyle.blue, selected: mode == key)
+            btn.font = .systemFont(ofSize: 10, weight: mode == key ? .semibold : .medium)
+            rowViews.append(btn)
+        }
+        rowViews.append(text("端", size: 10, weight: .medium, color: .secondaryLabelColor))
+        let surfaceItems: [(String, Bool)] = [("Java", surfaces.java), ("PC", surfaces.pc), ("RN", surfaces.rn)]
+        for (label, enabled) in surfaceItems {
+            let btn = ActionButton(enabled ? "✓ \(label)" : label) { [weak self] in
+                let next: [String: Bool] = [
+                    "java": label == "Java" ? !surfaces.java : surfaces.java,
+                    "pc": label == "PC" ? !surfaces.pc : surfaces.pc,
+                    "rn": label == "RN" ? !surfaces.rn : surfaces.rn,
+                ]
+                self?.updateDeliveryProfile(for: item, deliveryMode: nil, surfaces: next)
+            }
+            btn.chip(PanelStyle.teal, selected: enabled)
+            btn.font = .systemFont(ofSize: 10, weight: enabled ? .semibold : .medium)
+            rowViews.append(btn)
+        }
+        rowViews.append(spacer())
+        return stack(rowViews, horizontal: true, spacing: 5)
+    }
+
+    private func updateDeliveryProfile(for item: Requirement, deliveryMode: String?, surfaces: [String: Bool]?) {
+        var fields: [String: Any] = ["id": item.id]
+        if let deliveryMode { fields["deliveryMode"] = deliveryMode }
+        if let surfaces { fields["surfaces"] = surfaces }
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> String in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("setDeliveryProfile", fields: fields)
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let msg = obj["message"] as? String {
+                    return msg
+                }
+                return "已更新全栈交付形态"
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let msg):
+                    self.refresh(includeBridge: false)
+                    self.showNotice(msg)
+                    FloatingToast.show(msg)
+                case .failure(let error):
+                    self.showNotice("更新交付形态失败：\(error.localizedDescription)", warning: true)
+                }
+            }
+        }
+    }
+
+    @objc func openWebV2() {
+        if let url = URL(string: "http://127.0.0.1:4318/") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc func syncRequirements() {
         refresh(includeBridge: true)
-        performBridgeAction("refreshRequirements", success: "正在读取 Chrome 中已筛选的需求列表…")
+        performBridgeAction("refreshRequirements", success: "正在通过轻舟 MCP / Meegle 同步需求列表…")
     }
     @objc func runManualSelfUpdate() { triggerSelfUpdate(force: false) }
     @objc func runForceSelfUpdate() { triggerSelfUpdate(force: true) }
@@ -4066,7 +4386,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
 
         // 4. SQL & Config Rollup
         if !summary.sqlItems.isEmpty || !summary.configItems.isEmpty {
-            addDocumentView(sectionHeading("SQL / 配置变更汇总", icon: "cylinder.split.1x2", color: PanelStyle.blue))
+            addDocumentView(sectionHeading("SQL / 轻舟配置确认汇总", icon: "cylinder.split.1x2", color: PanelStyle.blue))
             let noteBody = stack(spacing: 6)
             for item in summary.sqlItems {
                 let stateLabel = item.status == "done" ? "已备齐" : "待核对"
@@ -4076,7 +4396,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             for item in summary.configItems {
                 let stateLabel = item.status == "done" ? "已备齐" : "待核对"
                 let c = item.status == "done" ? PanelStyle.teal : PanelStyle.amber
-                noteBody.addArrangedSubview(text("[配置 · \(stateLabel)] \(item.title)：\(item.note)", size: 11, color: c, lines: 0))
+                noteBody.addArrangedSubview(text("[轻舟配置 · \(stateLabel)] \(item.title)：\(item.note)", size: 11, color: c, lines: 0))
             }
             fillWidth(noteBody)
             addDocumentView(FrostedSurface(noteBody, accent: PanelStyle.blue, inset: 10))
@@ -4194,7 +4514,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
 
         let checkRow1 = stack([
             checkChip("SQL/DMS", key: "sqlCheck", current: meta?.sqlCheck),
-            checkChip("Nacos/配置", key: "configCheck", current: meta?.configCheck),
+            checkChip("轻舟配置确认", key: "configCheck", current: meta?.configCheck),
             spacer(),
         ], horizontal: true, spacing: 6)
         let checkRow2 = stack([
@@ -4445,9 +4765,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "编辑上线前准备说明"
-        alert.informativeText = "填写 SQL/DMS 工单号、Nacos 配置项、多服务发版顺序或回滚预案，会在「发版总览」中自动汇总。"
+        alert.informativeText = "填写 SQL/DMS 工单号、轻舟配置确认项、多服务发版顺序或回滚预案，会在「发版总览」中自动汇总。"
         let (r1, sqlField) = makeLabeledField(label: "SQL / DMS 工单与脚本", initial: meta?.sqlNote, placeholder: "如：DMS#12345，需在发布前执行")
-        let (r2, cfgField) = makeLabeledField(label: "Nacos / 灰度 / 环境变量", initial: meta?.configNote, placeholder: "如：feature.xxx.enabled=true")
+        let (r2, cfgField) = makeLabeledField(label: "轻舟配置确认 / 环境变量", initial: meta?.configNote, placeholder: "如：feature.xxx.enabled=true")
         let (r3, ordField) = makeLabeledField(label: "服务 / 前端依赖顺序", initial: meta?.orderNote, placeholder: "如：先发 erp-mall-read，再发前端")
         let (r4, rbkField) = makeLabeledField(label: "回滚预案", initial: meta?.rollbackNote, placeholder: "如：轻舟回滚上一版本并关闭灰度开关")
         let accessory = stack([r1, r2, r3, r4], spacing: 8)
