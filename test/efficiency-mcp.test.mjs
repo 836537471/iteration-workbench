@@ -132,11 +132,12 @@ test('EfficiencyRequirementReader syncs active iterations via MCP, caches iterat
 
   const { fetchImpl } = makeMockFetch({
     query_my_requirements: () => ({
-      total: 3,
+      total: 4,
       page: 1,
       page_size: 100,
       items: [
         { work_item_id: '7195094458', title: '权限改造', plan_iteration_id: '["7199184998","7196659045"]', status: 'fOYu3kKoH' },
+        { work_item_id: '7198880002', title: '跨年远期需求', plan_iteration_id: '["7182089664"]', status: 'started' },
         { work_item_id: '7199990001', title: '已关闭需求', plan_iteration_id: '["7196659045"]', status: 'closed' },
         { work_item_id: '7064824021', title: '历史老需求', plan_iteration_id: '[7068361623]', status: '5emr_z-Gl' },
       ],
@@ -150,6 +151,14 @@ test('EfficiencyRequirementReader syncs active iterations via MCP, caches iterat
           participants: { backendOwner: SCOPE.owner === '本人' ? '蔡敏' : SCOPE.owner },
           milestone: { planIteration: '["SOM-20261225","SOM-20261228"]', planIterationId: '["7199184998","7196659045"]' },
           documents: { techDoc: 'https://gaor4awyz1u.feishu.cn/docx/DOC123' },
+        };
+      }
+      if (work_item_id === '7198880002') {
+        return {
+          id: '7198880002',
+          title: '跨年远期需求',
+          participants: { backendOwner: SCOPE.owner === '本人' ? '蔡敏' : SCOPE.owner },
+          milestone: { planIteration: '["SOM-20270111"]', planIterationId: '["7182089664"]' },
         };
       }
       return {
@@ -172,17 +181,18 @@ test('EfficiencyRequirementReader syncs active iterations via MCP, caches iterat
     const refresh = new RequirementRefresh(store, reader);
     await refresh.run();
     assert.equal(refresh.state.status, 'succeeded', refresh.state.message);
-    assert.equal(refresh.state.lastResult.added, 1);
-    assert.deepEqual(refresh.state.lastResult.versions, ['20261225', '20261228']);
+    assert.equal(refresh.state.lastResult.added, 2);
+    assert.deepEqual(refresh.state.lastResult.versions, ['20261225', '20261228', '20270111']);
 
     const saved = store.get('7195094458');
     assert.ok(saved);
     assert.equal(saved.version, '20261228');
     assert.deepEqual(saved.versions, ['20261225', '20261228']);
     assert.equal(saved.links?.[0]?.url, 'https://gaor4awyz1u.feishu.cn/docx/DOC123');
+    assert.equal(store.get('7198880002')?.version, '20270111', 'all future iterations including cross-year 20270111 must be included');
     assert.equal(store.get('7199990001'), undefined, 'closed requirement must be skipped');
     assert.equal(store.get('7064824021'), undefined, 'old historical iteration must not be imported');
-    assert.equal(detailCalls, 2);
+    assert.equal(detailCalls, 3);
   } finally {
     store.close();
     await rm(dir, { recursive: true, force: true });
