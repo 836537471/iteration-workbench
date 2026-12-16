@@ -157,7 +157,7 @@ test('EfficiencyRequirementReader syncs active iterations via MCP, caches iterat
         return {
           id: '7198880002',
           title: '跨年远期需求',
-          participants: { backendOwner: SCOPE.owner === '本人' ? '蔡敏' : SCOPE.owner },
+          participants: { backendOwner: `徐浩明,${SCOPE.owner === '本人' ? '蔡敏' : SCOPE.owner}` },
           milestone: { planIteration: '["SOM-20270111"]', planIterationId: '["7182089664"]' },
         };
       }
