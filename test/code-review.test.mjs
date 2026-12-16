@@ -86,6 +86,7 @@ test('prepareRequirementReview invokes ocr delegate preview & rule and persists 
     assert.ok(result.prompt.includes('GLM-5.4'));
     assert.ok(result.prompt.includes('src/OrderService.java'));
     assert.ok(result.prompt.includes('Null Safety'));
+    assert.ok(result.prompt.includes('JPA 脏检查误写主表'));
 
     const savedPrompt = await readFile(result.promptPath, 'utf8');
     assert.equal(savedPrompt, result.prompt);
