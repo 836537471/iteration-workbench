@@ -40,21 +40,34 @@
       </div>
 
       <div class="command-strip glass-card">
-        <div class="strip-left">
-          <span class="strip-label">客户端</span>
-          <div id="client-segment" class="segment-group" role="group" aria-label="选择接入客户端">
-            <button type="button" data-client="codex">Codex</button>
-            <button type="button" data-client="antigravity">Antigravity</button>
-            <button type="button" data-client="qoder">Qoder</button>
+        <div class="command-row">
+          <div class="strip-left">
+            <span class="strip-label">客户端</span>
+            <div id="client-segment" class="segment-group" role="group" aria-label="选择接入客户端">
+              <button type="button" data-client="codex">Codex</button>
+              <button type="button" data-client="antigravity">Antigravity</button>
+              <button type="button" data-client="qoder">Qoder</button>
+            </div>
           </div>
         </div>
-        <span class="v-sep" aria-hidden="true"></span>
-        <div class="strip-right">
-          <span class="token-key-icon" aria-hidden="true">🔑</span>
-          <span class="strip-label">测试 Token</span>
-          <input id="test-token-input" class="token-input" type="password" autocomplete="off" placeholder="粘贴测试环境 Token 后点保存">
-          <button id="btn-token-save" class="chip-btn teal" type="button">保存</button>
-          <button id="btn-token-clear" class="chip-btn neutral" type="button">清空</button>
+        <div class="h-sep" aria-hidden="true"></div>
+        <div class="command-row env-row">
+          <div class="strip-half">
+            <span class="token-key-icon" aria-hidden="true">🔑</span>
+            <span class="strip-label">测试 Token</span>
+            <input id="test-token-input" class="token-input" type="password" autocomplete="off" placeholder="粘贴测试环境 Token 后点保存">
+            <button id="btn-token-save" class="chip-btn teal" type="button">保存</button>
+            <button id="btn-token-clear" class="chip-btn neutral" type="button">清空</button>
+          </div>
+          <span class="v-sep" aria-hidden="true"></span>
+          <div class="strip-half">
+            <span class="lane-icon" aria-hidden="true">🔀</span>
+            <span class="strip-label">测试泳道</span>
+            <span id="lane-status" class="lane-status">未开启</span>
+            <input id="lane-input" class="token-input lane-input" type="text" autocomplete="off" placeholder="填迭代号(如 i20261221)或完整 baggage，回车或点设置">
+            <button id="btn-lane-set" class="chip-btn blue" type="button">设置</button>
+            <button id="btn-lane-off" class="chip-btn neutral" type="button" hidden>关闭</button>
+          </div>
         </div>
       </div>
     </header>

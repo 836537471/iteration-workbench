@@ -281,6 +281,40 @@ function renderHeader() {
       : '粘贴测试环境 Token 后点保存';
   }
 
+  // Qingzhou test lane
+  const laneInput = $('#lane-input');
+  const laneStatus = $('#lane-status');
+  const laneOffBtn = $('#btn-lane-off');
+  const lane = snap.qingzhouLane;
+  if (laneInput && laneStatus && laneOffBtn) {
+    const enabled = Boolean(lane?.enabled);
+    laneStatus.classList.toggle('active', enabled);
+    if (enabled) {
+      const count = lane.serviceCount || lane.services?.length || 0;
+      laneStatus.textContent = lane.mode === 'iteration' && lane.iteration
+        ? `已开启 · ${lane.iteration}（${count}服务）`
+        : `已开启（${Math.max(1, count)}项）`;
+      const tip = `通过 Clash + 本机 Whistle 仅对 *.ali-test / *.ali-dev 注入：\nbaggage: ${lane.baggage || ''}`;
+      laneStatus.title = tip;
+      laneInput.title = tip;
+      if (document.activeElement !== laneInput) {
+        laneInput.placeholder = `当前：${lane.input || lane.iteration || ''}，填新迭代号或 baggage 覆盖`;
+      }
+      laneOffBtn.hidden = false;
+    } else {
+      laneStatus.textContent = '未开启';
+      const tip = '填迭代号（如 i20261221）会自动对默认 15 个前后端服务统一加泳道；也可直接粘贴完整 baggage（带 =）。仅对测试/开发域名生效。';
+      laneStatus.title = tip;
+      laneInput.title = tip;
+      if (document.activeElement !== laneInput) {
+        laneInput.placeholder = lane?.input
+          ? `上次：${lane.input} · 填迭代号(如 i20261221)或直接点设置复用`
+          : '填迭代号(如 i20261221)或完整 baggage，回车或点设置';
+      }
+      laneOffBtn.hidden = true;
+    }
+  }
+
   // OCR status in more menu
   const ocr = snap.ocr;
   $('#menu-ocr-status').textContent = ocr?.readyForQoderDelegate
@@ -1138,6 +1172,49 @@ $('#btn-token-clear').addEventListener('click', async () => {
     await fetchSnapshot(true);
   } catch (err) {
     showNotice(`清空测试 Token 失败：${err.message}`, true);
+  }
+});
+
+async function submitQingzhouLane() {
+  const input = $('#lane-input');
+  const typed = input.value.trim();
+  const fallback = (!state.snapshot?.qingzhouLane?.enabled ? (state.snapshot?.qingzhouLane?.input || '').trim() : '');
+  const val = typed || fallback;
+  if (!val) { showToast('请先输入迭代号（如 i20261221）或完整 baggage'); return; }
+  const btn = $('#btn-lane-set');
+  btn.disabled = true;
+  try {
+    const res = await apiAction('setQingzhouLane', { input: val, enabled: true });
+    input.value = '';
+    showToast(res.message || '已开启轻舟测试泳道');
+    await fetchSnapshot(true);
+  } catch (err) {
+    showNotice(`设置轻舟测试泳道失败：${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('#btn-lane-set')?.addEventListener('click', submitQingzhouLane);
+$('#lane-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitQingzhouLane();
+  }
+});
+
+$('#btn-lane-off')?.addEventListener('click', async () => {
+  const btn = $('#btn-lane-off');
+  btn.disabled = true;
+  try {
+    const res = await apiAction('setQingzhouLane', { input: '', enabled: false });
+    $('#lane-input').value = '';
+    showToast(res.message || '已关闭轻舟测试泳道');
+    await fetchSnapshot(true);
+  } catch (err) {
+    showNotice(`关闭轻舟测试泳道失败：${err.message}`, true);
+  } finally {
+    btn.disabled = false;
   }
 });
 

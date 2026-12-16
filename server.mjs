@@ -61,6 +61,7 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
     releaseMonitorSetup,
     releaseMonitorToggle,
     testTokenPath: join(root, '.local/test-token.json'),
+    qingzhouLanePath: join(root, '.local/qingzhou-lane.json'),
   });
   const requirementRefresh = menuBridge.refresh;
   const continuation = menuBridge.continuation;

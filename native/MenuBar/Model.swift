@@ -1215,6 +1215,45 @@ struct TestTokenStore {
     }
 }
 
+struct QingzhouLaneSummary: Codable, Equatable {
+    let enabled: Bool
+    let input: String?
+    let iteration: String?
+    let mode: String?
+    let baggage: String?
+    let services: [String]?
+    let serviceCount: Int?
+    let updatedAt: String?
+
+    static let empty = QingzhouLaneSummary(
+        enabled: false,
+        input: "",
+        iteration: nil,
+        mode: nil,
+        baggage: "",
+        services: nil,
+        serviceCount: nil,
+        updatedAt: nil
+    )
+}
+
+struct QingzhouLaneActionResponse: Codable {
+    let qingzhouLane: QingzhouLaneSummary?
+    let message: String?
+}
+
+struct QingzhouLaneStore {
+    let path: String
+
+    func readSummary() -> QingzhouLaneSummary {
+        guard let data = FileManager.default.contents(atPath: path),
+              let record = try? JSONDecoder().decode(QingzhouLaneSummary.self, from: data) else {
+            return .empty
+        }
+        return record
+    }
+}
+
 struct ClientCapabilities: Codable, Equatable {
     let directContinue: Bool
     let deepLinkThread: Bool
@@ -1407,6 +1446,7 @@ struct BridgeSnapshot: Codable {
     let activeClient: String?
     let clients: [ClientStatus]?
     let testToken: TestTokenSummary?
+    let qingzhouLane: QingzhouLaneSummary?
     let ocr: OcrRuntimeStatus?
     let selfUpdate: SelfUpdateStatus?
     let activity: ActivitySnapshot

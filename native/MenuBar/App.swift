@@ -243,6 +243,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     let workflow: [WorkflowStep]
     let store: NativeStore
     let tokenStore: TestTokenStore
+    let laneStore: QingzhouLaneStore
     let bridge: BridgeClient
     var onStatusChanged: (([Requirement], WorkingSummary) -> Void)?
     var onQuit: (() -> Void)?
@@ -336,6 +337,14 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     let testTokenClearButton = ActionButton("清空") {}
     let testTokenIcon = symbol("key.fill", color: .secondaryLabelColor, size: 12)
     var testTokenRow: NSStackView?
+    var qingzhouLaneSummary: QingzhouLaneSummary = .empty
+    var updatingLane = false
+    let laneField = NSTextField()
+    let laneStatusLabel = text("未开启", size: 11, weight: .medium, color: .secondaryLabelColor)
+    let laneSetButton = ActionButton("设置") {}
+    let laneOffButton = ActionButton("关闭") {}
+    let laneIcon = symbol("arrow.triangle.branch", color: .secondaryLabelColor, size: 12)
+    var laneRow: NSStackView?
     let content = stack()
     let summary = text("正在读取进度…", size: 11, color: .secondaryLabelColor)
     let footer = text("飞书核验 —\n本地更新 —", size: 10, color: .secondaryLabelColor, lines: 2)
@@ -361,9 +370,11 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         self.configuration = configuration; self.workflow = workflow
         store = NativeStore(path: configuration.workspace + "/.local/workbench.sqlite")
         tokenStore = TestTokenStore(path: configuration.workspace + "/.local/test-token.json")
+        laneStore = QingzhouLaneStore(path: configuration.workspace + "/.local/qingzhou-lane.json")
         bridge = BridgeClient(configurationPath: configuration.workspace + "/.local/menu-bar/bridge.json")
         super.init(nibName: nil, bundle: nil)
         testTokenSummary = tokenStore.readSummary()
+        qingzhouLaneSummary = laneStore.readSummary()
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -501,6 +512,129 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         }
     }
 
+    private func updateQingzhouLaneUI() {
+        let lane = qingzhouLaneSummary
+        laneSetButton.isEnabled = !updatingLane
+        laneOffButton.isEnabled = !updatingLane
+        if updatingLane {
+            laneSetButton.title = "设置中…"
+        } else {
+            laneSetButton.title = "设置"
+        }
+        if lane.enabled {
+            let count = lane.serviceCount ?? lane.services?.count ?? 0
+            laneIcon.contentTintColor = PanelStyle.teal
+            if lane.mode == "iteration", let iter = lane.iteration, !iter.isEmpty {
+                laneStatusLabel.stringValue = "已开启 · \(iter)（\(count)服务）"
+            } else {
+                laneStatusLabel.stringValue = "已开启（\(max(1, count))项）"
+            }
+            laneStatusLabel.textColor = PanelStyle.teal
+            let currentInput = (lane.input ?? "").isEmpty ? (lane.iteration ?? "") : (lane.input ?? "")
+            laneField.placeholderString = "当前：\(currentInput)，填新迭代号或 baggage 覆盖"
+            let baggageText = lane.baggage ?? ""
+            let tip = "通过 Clash + 本机 Whistle 仅对 *.ali-test.xlbsoft.com / *.ali-dev.xlbsoft.com 注入：\nbaggage: \(baggageText)"
+            laneField.toolTip = tip
+            laneStatusLabel.toolTip = tip
+            laneOffButton.isHidden = false
+        } else {
+            laneIcon.contentTintColor = .secondaryLabelColor
+            laneStatusLabel.stringValue = "未开启"
+            laneStatusLabel.textColor = .secondaryLabelColor
+            let lastInput = (lane.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !lastInput.isEmpty {
+                laneField.placeholderString = "上次：\(lastInput) · 填迭代号(如 i20261221)或直接点设置复用"
+            } else {
+                laneField.placeholderString = "填迭代号(如 i20261221)或完整 baggage，回车或点设置"
+            }
+            let tip = "填写迭代号（如 i20261221）会自动对默认 15 个前后端服务统一加泳道；也可直接粘贴完整 baggage（带 =）。仅对测试/开发域名生效，不影响线上与外网。"
+            laneField.toolTip = tip
+            laneStatusLabel.toolTip = tip
+            laneOffButton.isHidden = true
+        }
+    }
+
+    @objc func saveQingzhouLane() {
+        guard !updatingLane else { return }
+        let typed = laneField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = (!qingzhouLaneSummary.enabled ? (qingzhouLaneSummary.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : "")
+        let raw = typed.isEmpty ? fallback : typed
+        guard !raw.isEmpty else {
+            showNotice("请先输入迭代号（如 i20261221）或完整 baggage。", warning: true)
+            return
+        }
+        guard !raw.contains("\n") && !raw.contains("\r") else {
+            showNotice("泳道配置不能包含换行符。", warning: true)
+            return
+        }
+        updatingLane = true
+        updateQingzhouLaneUI()
+        showNotice("正在配置轻舟测试泳道并同步本机代理…")
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> QingzhouLaneActionResponse in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("setQingzhouLane", fields: ["input": raw, "enabled": true])
+                return try JSONDecoder().decode(QingzhouLaneActionResponse.self, from: data)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.updatingLane = false
+                switch result {
+                case .success(let res):
+                    if let summary = res.qingzhouLane {
+                        self.qingzhouLaneSummary = summary
+                    } else {
+                        self.qingzhouLaneSummary = self.laneStore.readSummary()
+                    }
+                    self.laneField.stringValue = ""
+                    self.updateQingzhouLaneUI()
+                    let msg = res.message ?? "已开启轻舟测试泳道。"
+                    self.showNotice(msg)
+                    FloatingToast.show(msg)
+                case .failure(let error):
+                    self.updateQingzhouLaneUI()
+                    self.showNotice("设置轻舟测试泳道失败：\(error.localizedDescription)", warning: true)
+                }
+            }
+        }
+    }
+
+    private func disableQingzhouLaneAction() {
+        guard !updatingLane else { return }
+        updatingLane = true
+        updateQingzhouLaneUI()
+        showNotice("正在关闭轻舟测试泳道…")
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> QingzhouLaneActionResponse in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("setQingzhouLane", fields: ["input": "", "enabled": false])
+                return try JSONDecoder().decode(QingzhouLaneActionResponse.self, from: data)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.updatingLane = false
+                switch result {
+                case .success(let res):
+                    if let summary = res.qingzhouLane {
+                        self.qingzhouLaneSummary = summary
+                    } else {
+                        self.qingzhouLaneSummary = self.laneStore.readSummary()
+                    }
+                    self.laneField.stringValue = ""
+                    self.updateQingzhouLaneUI()
+                    let msg = res.message ?? "已关闭轻舟测试泳道。"
+                    self.showNotice(msg)
+                    FloatingToast.show(msg)
+                case .failure(let error):
+                    self.updateQingzhouLaneUI()
+                    self.showNotice("关闭轻舟测试泳道失败：\(error.localizedDescription)", warning: true)
+                }
+            }
+        }
+    }
+
     override func loadView() {
         let root = PanelRootView(content: content)
         rootPanelView = root
@@ -536,7 +670,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         ], horizontal: true, spacing: 8)
         content.addArrangedSubview(heading)
 
-        // Top Bar Row 2: Unified Command Strip (Client Switcher | Test Token)
+        // Top Bar Row 2: Client Switcher (Line 1) + Test Token & Test Lane side by side (Line 2)
         let clientCaption = text("客户端", size: 11, weight: .medium, color: .secondaryLabelColor)
         clientCaption.setContentHuggingPriority(.required, for: .horizontal)
         clientSwitcher.selectedSegment = activeClient.segmentIndex
@@ -548,10 +682,12 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         clientSwitcher.target = self; clientSwitcher.action = #selector(clientChanged)
         clientSwitcher.setAccessibilityLabel("选择接入客户端：Codex、Antigravity 或 Qoder")
 
-        let toolbarDivider = NSBox()
-        toolbarDivider.boxType = .separator
-        toolbarDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        toolbarDivider.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        let clientStrip = stack([
+            clientCaption,
+            clientSwitcher,
+            spacer(),
+        ], horizontal: true, spacing: 8)
+        clientRow = clientStrip
 
         let tokenCaption = text("测试 Token", size: 11, weight: .medium, color: .secondaryLabelColor)
         tokenCaption.setContentHuggingPriority(.required, for: .horizontal)
@@ -573,20 +709,59 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         testTokenClearButton.handler = { [weak self] in self?.clearTestTokenAction() }
         testTokenClearButton.setAccessibilityLabel("清空测试环境 Token")
 
-        let commandStrip = stack([
-            clientCaption,
-            clientSwitcher,
-            toolbarDivider,
+        let envDivider = NSBox()
+        envDivider.boxType = .separator
+        envDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        envDivider.heightAnchor.constraint(equalToConstant: 18).isActive = true
+
+        let laneCaption = text("测试泳道", size: 11, weight: .medium, color: .secondaryLabelColor)
+        laneCaption.setContentHuggingPriority(.required, for: .horizontal)
+        laneStatusLabel.setContentHuggingPriority(.required, for: .horizontal)
+        laneField.controlSize = .small
+        laneField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        laneField.bezelStyle = .roundedBezel
+        laneField.isBezeled = true
+        laneField.drawsBackground = true
+        laneField.target = self
+        laneField.action = #selector(saveQingzhouLane)
+        laneField.setAccessibilityLabel("轻舟测试泳道输入框")
+        laneField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        laneField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        laneField.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        laneSetButton.chip(PanelStyle.blue, selected: false)
+        laneSetButton.handler = { [weak self] in self?.saveQingzhouLane() }
+        laneSetButton.setAccessibilityLabel("设置轻舟测试泳道")
+        laneOffButton.chip(.secondaryLabelColor, selected: false)
+        laneOffButton.handler = { [weak self] in self?.disableQingzhouLaneAction() }
+        laneOffButton.setAccessibilityLabel("关闭轻舟测试泳道")
+
+        let testEnvStrip = stack([
             testTokenIcon,
             tokenCaption,
             testTokenField,
             testTokenSaveButton,
             testTokenClearButton,
+            envDivider,
+            laneIcon,
+            laneCaption,
+            laneStatusLabel,
+            laneField,
+            laneSetButton,
+            laneOffButton,
         ], horizontal: true, spacing: 8)
-        clientRow = commandStrip
-        testTokenRow = commandStrip
-        content.addArrangedSubview(FrostedSurface(commandStrip, accent: PanelStyle.blue, inset: 8))
+        let equalFieldWidth = laneField.widthAnchor.constraint(equalTo: testTokenField.widthAnchor)
+        equalFieldWidth.priority = .defaultLow
+        equalFieldWidth.isActive = true
+        testTokenRow = testEnvStrip
+        laneRow = testEnvStrip
+
+        let rowDivider = NSBox()
+        rowDivider.boxType = .separator
+        let commandGroup = stack([clientStrip, rowDivider, testEnvStrip], spacing: 6)
+        fillWidth(commandGroup)
+        content.addArrangedSubview(FrostedSurface(commandGroup, accent: PanelStyle.blue, inset: 8))
         updateTestTokenUI()
+        updateQingzhouLaneUI()
 
         // Left Pane: Work Tasks Stream
         let leftHeader = stack([
@@ -761,6 +936,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                     self.testTokenSummary = tokenSummary
                     self.updateTestTokenUI()
                 }
+                if let laneSummary = snapshot.qingzhouLane, !self.updatingLane {
+                    self.qingzhouLaneSummary = laneSummary
+                    self.updateQingzhouLaneUI()
+                }
                 self.activityStatus = snapshot.activity.status
                 self.activityThreads = snapshot.activity.threads
                 self.activity = Dictionary(snapshot.activity.threads.map { ($0.threadId, $0) }, uniquingKeysWith: { first, _ in first })
@@ -915,6 +1094,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
 
         testTokenSummary = tokenStore.readSummary()
         updateTestTokenUI()
+        if !updatingLane {
+            qingzhouLaneSummary = laneStore.readSummary()
+            updateQingzhouLaneUI()
+        }
         clientSwitcher.selectedSegment = activeClient.segmentIndex
         let currentClientStatus = clientStatuses.first { $0.id == activeClient.rawValue }
         clientSwitcher.toolTip = currentClientStatus.map { "\($0.name)：\($0.detail)" } ?? "切换默认接入客户端（新建会话默认使用所选客户端，已有需求保留原绑定）"

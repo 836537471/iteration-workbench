@@ -43,7 +43,7 @@ async function main() {
   }
   const store=new Store(join(root,'.local/workbench.sqlite'));
   const usageReader=new TokenUsageReader({directory,gatewayClient:GATEWAY_ORIGIN ? new GatewayUsageClient() : undefined});
-  const app=createMenuBridge({store,usageReader,testTokenPath:join(root,'.local/test-token.json')});
+  const app=createMenuBridge({store,usageReader,testTokenPath:join(root,'.local/test-token.json'),qingzhouLanePath:join(root,'.local/qingzhou-lane.json')});
   await new Promise((resolve,reject)=>{app.server.once('error',reject);app.server.listen(socketPath,resolve);});
   if (!win) await safeChmod(socketPath,0o600);
   await writeFile(configPath+'.tmp',JSON.stringify({socketPath,token:app.token,pid:process.pid}),{mode:0o600});
