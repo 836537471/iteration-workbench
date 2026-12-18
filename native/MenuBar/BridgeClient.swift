@@ -13,10 +13,27 @@ struct BridgeClient {
     // or machine restarts. This launches no web server and sends no chat input.
     func ensureRunning(workspace: String) throws {
         if (try? request("health")) != nil { return }
-        let launcher = URL(fileURLWithPath: workspace).appendingPathComponent("scripts/start-menubar-agent.sh")
-        guard FileManager.default.fileExists(atPath: launcher.path) else { throw BridgeFailure(message: "找不到工作台连接脚本。") }
+        let home = NSHomeDirectory()
+        let candidates = [
+            workspace,
+            home + "/workspace/xlb-ai-kit/workbench",
+            home + "/workspace/iteration-workbench",
+        ]
+        var resolvedWorkspace: String? = nil
+        var resolvedLauncher: URL? = nil
+        for dir in candidates where !dir.isEmpty {
+            let candidate = URL(fileURLWithPath: dir).appendingPathComponent("scripts/start-menubar-agent.sh")
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                resolvedWorkspace = dir
+                resolvedLauncher = candidate
+                break
+            }
+        }
+        guard let targetWorkspace = resolvedWorkspace, let launcher = resolvedLauncher else {
+            throw BridgeFailure(message: "找不到工作台连接脚本（\(workspace)/scripts/start-menubar-agent.sh），请到工作台目录执行 zsh scripts/build-menubar.sh 重新绑定。")
+        }
         let process = Process(); process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = [launcher.path]; process.currentDirectoryURL = URL(fileURLWithPath: workspace)
+        process.arguments = [launcher.path]; process.currentDirectoryURL = URL(fileURLWithPath: targetWorkspace)
         process.standardInput = FileHandle.nullDevice; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
         try process.run()
         let deadline = Date().addingTimeInterval(8)
@@ -40,7 +57,7 @@ struct BridgeClient {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw BridgeFailure(message: "无法建立本地连接。") }
         defer { Darwin.close(descriptor) }
-        var timeout = timeval(tv_sec: ["continue", "checkClient", "createDraft", "analyzeReleasePrep", "dispatchNodeToQoder", "deployQingzhouTest", "syncQingzhouMcp", "addQingzhouCodeTask", "prepareQingzhouBranch", "importFeishuRequirement"].contains(action) ? 60 : (["snapshot", "preflight", "scanCleanup", "runCleanup", "setQingzhouLane", "savePrdReview", "syncPrdComments", "addPrdComment", "replyPrdComment", "resolvePrdComment", "notifyPrdPm", "openQoderSession", "readLocalDoc", "checkMcpHealth", "queryQingzhouDeployStatus"].contains(action) ? 25 : 5), tv_usec: 0)
+        var timeout = timeval(tv_sec: ["continue", "checkClient", "createDraft", "analyzeReleasePrep", "dispatchNodeToQoder", "deployQingzhouTest", "syncQingzhouMcp", "addQingzhouCodeTask", "prepareQingzhouBranch", "importFeishuRequirement", "checkUpdate", "runSelfUpdate"].contains(action) ? 60 : (["snapshot", "preflight", "scanCleanup", "runCleanup", "setQingzhouLane", "savePrdReview", "syncPrdComments", "addPrdComment", "replyPrdComment", "resolvePrdComment", "notifyPrdPm", "openQoderSession", "readLocalDoc", "checkMcpHealth", "queryQingzhouDeployStatus"].contains(action) ? 25 : 5), tv_usec: 0)
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var noSignal: Int32 = 1
