@@ -16,7 +16,6 @@ struct BridgeClient {
         let home = NSHomeDirectory()
         let candidates = [
             workspace,
-            home + "/workspace/xlb-ai-kit/workbench",
             home + "/workspace/iteration-workbench",
         ]
         var resolvedWorkspace: String? = nil
