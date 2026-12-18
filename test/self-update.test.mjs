@@ -28,6 +28,12 @@ test('analyzeChangedFiles distinguishes hot backend reload vs native App rebuild
   const deps = analyzeChangedFiles(['package.json', 'package-lock.json']);
   assert.equal(deps.needsNpmInstall, true);
   assert.equal(deps.needsRebuildApp, false);
+
+  // Monorepo (xlb-ai-kit/workbench/) prefix compatibility
+  const monoUi = analyzeChangedFiles(['workbench/native/MenuBar/App.swift', 'workbench/lib/menubar-bridge.mjs'], { platform: 'darwin' });
+  assert.equal(monoUi.needsRebuildApp, true);
+  const monoDeps = analyzeChangedFiles(['workbench/package.json'], { platform: 'darwin' });
+  assert.equal(monoDeps.needsNpmInstall, true);
 });
 
 test('checkWorkbenchUpdate & startSelfUpdate guard dirty worktrees and launch detached updater', async () => {

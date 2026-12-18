@@ -17,9 +17,11 @@ import {
   parseMcpResponseText,
   prepareQingzhouBranchViaMcp,
   queryQingzhouDeployStatusViaMcp,
+  resolveCanonicalIterationDate,
   readEfficiencyPat,
   sanitizeSecretError,
   syncQingzhouContext,
+  waitQingzhouWorkflowViaMcp,
 } from '../lib/efficiency-mcp.mjs';
 
 function makeMockFetch(toolHandlers = {}, { sse = false, requireSession = true } = {}) {
@@ -338,4 +340,152 @@ test('MCP delivery helpers support sync, add-task, branch+bind preserving existi
     store.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('deployQingzhouTestViaMcp supports --skip-dev and auto-bypasses failed dev workflow via trigger_app_service_pipeline', async () => {
+  const calls = [];
+  const { fetchImpl } = makeMockFetch({
+    query_code_tasks: () => [
+      '--- Task 1 ---',
+      '- TaskID: 55001',
+      '- WorkItemID: 7201712139',
+      '- Application: erp-mall',
+      '- OwnerSide: BACKEND',
+      '- BranchID: 18380',
+      '- BranchName: feature-erp-erp-mall-R7201712139-1216',
+      '- ServiceID: 2312',
+      `- iterationBranches: ${JSON.stringify([{ iterationBranchId: 17845, iterationBranchName: 'iter-erp-mall-2312-I20270111', iterationCode: 'I20270111', currentEnvironment: 'dev', isArchived: false }])}`,
+    ].join('\n'),
+    query_workflow_status: () => ({
+      branch: { branch_id: 17845, current_environment: 'dev', node_status: 'failed' },
+      workflow: { environment: 'dev', phase: 'Failed' },
+    }),
+    query_app_services: (args) => {
+      calls.push(['query_app_services', args]);
+      return { items: [{ service: { id: 127, appCode: 'erp-mall', name: 'erp-mall', lifecycle: 'active' } }] };
+    },
+    trigger_app_service_pipeline: (args) => {
+      calls.push(['trigger_app_service_pipeline', args]);
+      return { text: 'Pending action created.\nAction ID: act_skip_dev_test_1' };
+    },
+    confirm_action: ({ action_id }) => {
+      calls.push(['confirm_action', action_id]);
+      return { ok: true, action_id };
+    },
+  });
+  const client = new EfficiencyMcpClient({ pat: 'secret_pat_123456', fetchImpl });
+
+  // 1) Auto-skip when dev workflow is Failed
+  const autoRes = await deployQingzhouTestViaMcp(client, {
+    requirementId: '7201712139',
+    service: 'erp-mall',
+    skipMerge: true,
+  });
+  assert.equal(autoRes.steps.pipeline.action, 'triggered_test_skip_dev');
+  assert.equal(autoRes.steps.pipeline.reason, 'dev_workflow_failed_auto_skip');
+  assert.equal(autoRes.steps.pipeline.serviceId, '127');
+  assert.equal(autoRes.steps.pipeline.branchId, '17845');
+  assert.deepEqual(calls.find(([n]) => n === 'trigger_app_service_pipeline')?.[1], {
+    service_id: '127',
+    branch_id: '17845',
+    environment: 'test',
+  });
+
+  // 2) Explicit --skip-dev dry-run returns actionId without confirming
+  const dryRes = await deployQingzhouTestViaMcp(client, {
+    requirementId: '7201712139',
+    service: 'erp-mall',
+    skipMerge: true,
+    skipDev: true,
+    dryRun: true,
+  });
+  assert.equal(dryRes.steps.pipeline.action, 'dry_run_trigger_test_skip_dev');
+  assert.equal(dryRes.steps.pipeline.reason, 'explicit_skip_dev');
+  assert.equal(dryRes.steps.pipeline.actionId, 'act_skip_dev_test_1');
+});
+
+test('waitQingzhouWorkflowViaMcp polls locally with zero LLM loops until succeeded', async () => {
+  let poll = 0;
+  const { fetchImpl } = makeMockFetch({
+    query_workflow_status: () => {
+      poll += 1;
+      if (poll < 3) return { phase: 'Running', status: 'in_progress' };
+      return { phase: 'Succeeded', status: 'succeeded' };
+    },
+    query_deployment_status: () => ({ pods: [{ name: 'erp-mall-test-1', ready: true }] }),
+  });
+  const client = new EfficiencyMcpClient({ pat: 'secret_pat_123456', fetchImpl });
+  const waited = await waitQingzhouWorkflowViaMcp(client, {
+    branchId: 17845,
+    environment: 'test',
+    timeoutSec: 60,
+    intervalSec: 1,
+    sleepFn: async () => {},
+  });
+  assert.equal(waited.ready, true);
+  assert.equal(waited.finalStatus, 'succeeded');
+  assert.equal(waited.pollCount, 3);
+  assert.ok(waited.deployment);
+});
+
+test('resolveCanonicalIterationDate and prepareQingzhouBranchViaMcp auto-correct 0112 offset back to planVersion 0111 and support autoAddTask', async () => {
+  // 1) Pure unit check: SOM-20270111 vs release_date 2027-01-12 -> forced back to 2027-01-11
+  const corr = resolveCanonicalIterationDate('2027-01-12', 'SOM-20270111');
+  assert.equal(corr.date, '2027-01-11');
+  assert.equal(corr.correctedFrom, '2027-01-12');
+  const explicitOverride = resolveCanonicalIterationDate('2027-01-12', 'SOM-20270111', { allowDateMismatch: true });
+  assert.equal(explicitOverride.date, '2027-01-12');
+  assert.equal(explicitOverride.correctedFrom, null);
+
+  // 2) Full MCP flow with autoAddTask=true & off-by-1 iterationDate
+  let hasTask = false;
+  let hasBranch = false;
+  const seenDates = [];
+  const { fetchImpl } = makeMockFetch({
+    query_code_tasks: () => {
+      if (!hasTask) return '';
+      return [
+        '--- Task 1 ---',
+        '- TaskID: 99001',
+        '- WorkItemID: 7209706644',
+        '- Application: som-mall',
+        '- OwnerSide: BACKEND',
+        hasBranch ? '- BranchID: 31001' : '',
+        hasBranch ? '- BranchName: feature-som-som-mall-R7209706644-1218' : '',
+      ].filter(Boolean).join('\n');
+    },
+    query_app_services: () => ({ items: [{ service: { id: 101, applicationCiId: 8801, appCode: 'som-mall', name: 'som-mall', namespace: 'som', lifecycle: 'active' } }] }),
+    search_application: () => ({ items: [{ applicationCiId: 8801, name: 'som-mall', namespace: 'som' }] }),
+    create_code_tasks: () => ({ action_id: 'act_add_99001' }),
+    query_workitem_repository_branches: () => ({ branches: [] }),
+    create_branch: () => ({ action_id: 'act_br_31001' }),
+    get_iteration_branch_create_context: (args) => {
+      seenDates.push(['context', args.expected_release_date]);
+      return { repository_id: 'repo_8801' };
+    },
+    create_iteration_branch: (args) => {
+      seenDates.push(['create', args.expected_release_date]);
+      return { action_id: 'act_iter_20270111' };
+    },
+    confirm_action: ({ action_id }) => {
+      if (action_id === 'act_add_99001') hasTask = true;
+      if (action_id === 'act_br_31001') hasBranch = true;
+      return { ok: true, action_id };
+    },
+  });
+  const client = new EfficiencyMcpClient({ pat: 'secret_pat_123456', fetchImpl });
+  const res = await prepareQingzhouBranchViaMcp(client, {
+    requirementId: '7209706644',
+    service: 'som-mall',
+    ownerSide: 'BACKEND',
+    iterationDate: '2027-01-12',
+    planVersion: '20270111',
+    autoAddTask: true,
+    bindIteration: true,
+  });
+  assert.equal(res.taskAction, 'created');
+  assert.equal(res.branchAction, 'created');
+  assert.equal(res.expectedReleaseDate, '2027-01-11');
+  assert.equal(res.dateCorrectedFrom, '2027-01-12');
+  assert.deepEqual(seenDates, [['context', '2027-01-11'], ['create', '2027-01-11']]);
 });

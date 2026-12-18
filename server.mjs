@@ -8,7 +8,9 @@ import { Store } from './lib/store.mjs';
 import { SCOPE, STEPS, BLOCKER_GROUPS, summarizeProgress } from './lib/workflow.mjs';
 import { checkConnections } from './lib/connections.mjs';
 import { ChromeRequirementReader } from './lib/chrome-requirements.mjs';
+import { MeegleRequirementReader } from './lib/meegle-sync.mjs';
 import { createDefaultRequirementReader, hasEfficiencyPat } from './lib/efficiency-mcp.mjs';
+import { createV2Router } from './lib/v2-api.mjs';
 import { RequirementRefresh } from './lib/requirement-refresh.mjs';
 import { MultiClientActivityReader } from './lib/client-activity.mjs';
 import { DesktopBridge } from './lib/desktop-bridge.mjs';
@@ -27,7 +29,12 @@ import { GATEWAY_ORIGIN, GatewayUsageClient } from './lib/gateway-usage.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map([
-  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/', ['v2/index.html', 'text/html; charset=utf-8']],
+  ['/v2', ['v2/index.html', 'text/html; charset=utf-8']],
+  ['/v2/', ['v2/index.html', 'text/html; charset=utf-8']],
+  ['/v2/v2.css', ['v2/v2.css', 'text/css; charset=utf-8']],
+  ['/v2/v2.js', ['v2/v2.js', 'text/javascript; charset=utf-8']],
+  ['/legacy', ['index.html', 'text/html; charset=utf-8']],
   ['/panel', ['panel.html', 'text/html; charset=utf-8']],
   ['/panel.css', ['panel.css', 'text/css; charset=utf-8']],
   ['/panel.js', ['panel.js', 'text/javascript; charset=utf-8']],
@@ -43,7 +50,7 @@ const files = new Map([
   ['/fonts/geist-latin.woff2', ['fonts/geist-latin.woff2', 'font/woff2']],
 ]);
 
-export function createWorkbench({ store, probe = checkConnections, requirementReader = createDefaultRequirementReader({ chromeReader: new ChromeRequirementReader(), cachePath: join(root, '.local/efficiency-iteration-map.json') }), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients, reviewPreparer = prepareRequirementReview, ocrProber = probeOcrRuntime, updateStarter = startSelfUpdate, updateStatusReader = readSelfUpdateStatus, releaseMonitorSetup = setupIterationReleaseMonitor, releaseMonitorToggle = toggleIterationReleaseMonitor, usageReader = undefined }) {
+export function createWorkbench({ store, probe = checkConnections, requirementReader = new MeegleRequirementReader({ fallbackReader: createDefaultRequirementReader({ chromeReader: new ChromeRequirementReader(), cachePath: join(root, '.local/efficiency-iteration-map.json') }) }), activityReader = new MultiClientActivityReader(), bridge = new DesktopBridge({ configPath: join(root, '.local/client-bridge.json') }), preflightReader = runRepoPreflight, clientProber = probeClients, reviewPreparer = prepareRequirementReview, ocrProber = probeOcrRuntime, updateStarter = startSelfUpdate, updateStatusReader = readSelfUpdateStatus, releaseMonitorSetup = setupIterationReleaseMonitor, releaseMonitorToggle = toggleIterationReleaseMonitor, usageReader = undefined }) {
   let connections = [];
   let checkedAt = null;
   let inFlight;
@@ -66,6 +73,17 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
   });
   const requirementRefresh = menuBridge.refresh;
   const continuation = menuBridge.continuation;
+  const v2Router = createV2Router({
+    store,
+    rootDir: root,
+    bridge,
+    requirementRefresh,
+    testTokenPath: join(root, '.local/test-token.json'),
+    qingzhouLanePath: join(root, '.local/qingzhou-lane.json'),
+    releaseMonitorSetup,
+    releaseMonitorToggle,
+    usageReader,
+  });
   async function refresh() {
     if (inFlight) return inFlight;
     inFlight = (async () => {
@@ -79,7 +97,7 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
     const activeClient = store.getClient();
     return { scope: SCOPE, platform: process.platform, activeClient, clients: clientProber(), ocr: ocrProber(), selfUpdate: updateStatusReader(root), iterations: listIterations(allItems), steps: STEPS, items, removedItems: allItems.filter(item=>!isInIteration(item)), connections, checkedAt,
       mode: 'manual_client_continuation',
-      sourceScope: `${hasEfficiencyPat() ? '轻舟 MCP' : 'Google Chrome'}：全部需求 · 后端负责人${SCOPE.owner} · SOM 部门迭代自动识别；未显示已终止数据。已保存 ${items.length} 条需求及历史进度。`,
+      sourceScope: `${hasEfficiencyPat() ? 'Meegle / 轻舟 MCP' : 'Meegle / Google Chrome'}：全部需求 · 后端负责人${SCOPE.owner} · SOM 部门迭代自动识别；未显示已终止数据。已保存 ${items.length} 条需求及历史进度。`,
       blockerGroups: BLOCKER_GROUPS,
       timestamps: store.timestamps(),
       requirementRefresh: requirementRefresh.state,
@@ -97,6 +115,10 @@ export function createWorkbench({ store, probe = checkConnections, requirementRe
       res.end(JSON.stringify(data));
     };
     try {
+      if (url.pathname.startsWith('/api/v2/')) {
+        await v2Router.handle(req, res, url, host, send);
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/overview') { send(200, overview()); return; }
       if (req.method === 'GET' && url.pathname === '/api/panel/snapshot') {
         send(200, { ok: true, result: { ...menuBridge.snapshot(), steps: STEPS, platform: process.platform } });

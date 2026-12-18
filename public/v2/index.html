@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>新零帮AI工作台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/v2/v2.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Layer 1: 72px 图标+文字标签垂直导航轨（一目了然） -->
+    <nav class="app-rail" aria-label="主导航">
+      <div class="rail-top">
+        <div class="rail-logo" title="新零帮AI工作台" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        </div>
+        <button type="button" class="rail-btn is-active" id="railWorkspaceBtn" aria-label="单需求作战台">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span class="rail-label">作战台</span>
+        </button>
+        <button type="button" class="rail-btn" id="batchModeBtn" aria-label="多需求批量并行" aria-pressed="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span class="rail-label">批量并行</span>
+        </button>
+        <button type="button" class="rail-btn" id="railReleaseBtn" aria-label="迭代发版总览" aria-pressed="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>
+          <span class="rail-label">发版总览</span>
+        </button>
+        <button type="button" class="rail-btn" id="railPathBtn" aria-label="增量 Path 日报">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span class="rail-label">Path日报</span>
+        </button>
+        <button type="button" class="rail-btn" id="openEnvBtn" aria-label="环境体检与一键安装">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="rail-dot" id="envStatusDot" aria-hidden="true"></span>
+          <span class="rail-label">环境体检</span>
+        </button>
+      </div>
+      <div class="rail-bottom">
+        <button type="button" class="rail-btn" id="toggleInspectorBtn" aria-label="显示或隐藏侧栏" aria-expanded="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+          <span class="rail-label">侧栏</span>
+        </button>
+        <button type="button" class="rail-btn" id="themeToggle" aria-label="切换浅色或深色外观">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <span class="rail-label">外观</span>
+        </button>
+        <button type="button" class="rail-btn" id="openToolboxBtn" aria-label="工具与工作台设置">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="rail-label">设置</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- 主内容壳：顶栏 + 悬浮分层三栏 -->
+    <div class="shell-body">
+      <header class="topbar" role="banner">
+        <div class="topbar-brand">
+          <strong class="wordmark">新零帮AI工作台</strong>
+          <span class="owner-meta" id="ownerMeta">加载中</span>
+        </div>
+        <div class="topbar-controls">
+          <button type="button" id="lanePillBtn" class="env-pill" title="配置轻舟测试泳道（仅 *.ali-test / *.ali-dev）">
+            <span class="env-pill-dot" id="lanePillDot"></span>
+            <span id="lanePillText">泳道: 关闭</span>
+          </button>
+          <button type="button" id="tokenPillBtn" class="env-pill" title="配置测试环境 Token（0600 本地保存）">
+            <span class="env-pill-dot" id="tokenPillDot"></span>
+            <span id="tokenPillText">Token: 未配置</span>
+          </button>
+          <select id="iterSelect" aria-label="选择迭代版本">
+            <option value="all">全部迭代</option>
+          </select>
+          <button type="button" id="syncBtn" class="btn-primary">同步需求</button>
+        </div>
+      </header>
+
+      <!-- 顶部今日待关注提示条（仅有待处理事项时动态显示） -->
+      <div class="attention-banner" id="attentionBanner" role="region" aria-label="今日待关注事项" hidden></div>
+
+      <main class="workspace" id="workspace">
+        <!-- Layer 2A: 轻盈需求目录面板 -->
+        <aside class="sheet sheet-list" aria-label="需求列表">
+          <div class="sheet-head">
+            <div class="segmented segmented-status" role="radiogroup" aria-label="需求状态分类" id="listFilter">
+              <button type="button" role="radio" aria-checked="true" data-filter="all"><span>全部</span><span class="num filter-num" id="countAll">0</span></button>
+              <button type="button" role="radio" aria-checked="false" data-filter="todo"><span>待推进</span><span class="num filter-num" id="countTodo">0</span></button>
+              <button type="button" role="radio" aria-checked="false" data-filter="in_progress"><span>正在推进</span><span class="num filter-num" id="countInProgress">0</span></button>
+              <button type="button" role="radio" aria-checked="false" data-filter="done"><span>已完成</span><span class="num filter-num" id="countDone">0</span></button>
+            </div>
+            <input type="search" id="searchInput" class="search-input" placeholder="按 / 搜索需求号或标题" aria-label="搜索需求">
+          </div>
+          <div class="req-list" id="reqList" role="listbox" aria-label="迭代需求清单"></div>
+          <div class="batch-bar" id="batchBar" hidden>
+            <div class="batch-bar-head">
+              <span class="num" id="batchCountText">已选 0 个需求</span>
+              <button type="button" id="batchClearBtn" class="text-btn">清空</button>
+            </div>
+            <div class="batch-bar-actions">
+              <button type="button" class="btn-primary" id="batchBarStartBtn" data-batch-action="auto_continue">一键开始</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Layer 2B: 悬浮纯白主舞台（最高视觉层级） -->
+        <section class="sheet sheet-stage" aria-label="当前需求主舞台">
+          <div class="empty-state" id="emptyState">
+            <h1>选择一个需求查看全栈交付进度</h1>
+            <p>作战台为纯只读进度看板：自动同步飞书 PRD、产品/QA 负责人、妙记链接与轻舟任务，按「需求预审 → 全栈设计与写回飞书文档 → 开发准备 → Java/PC/APP 多端编码 → 审查发测与自测调试修复循环 → 验收发版」6 阶段 17 项细粒度节点自动推进标记。</p>
+          </div>
+
+          <!-- 专属主舞台 C：迭代发版总览（SQL / 轻舟配置确认 / DDL 冲突 / 飞书发版文档 / 三阶段监控） -->
+          <div class="release-stage" id="releaseStage" hidden>
+            <div class="req-header">
+              <div class="req-title-row">
+                <h1 class="req-title" id="releaseStageTitle">迭代发版总览</h1>
+                <div class="req-links">
+                  <button type="button" id="releaseRefreshBtn" class="btn-subtle">刷新总览</button>
+                  <button type="button" id="releaseAnalyzeBtn" class="btn-primary">智能识别并同步发版文档</button>
+                </div>
+              </div>
+              <p class="stage-focus-desc" id="releaseStageDesc">汇聚当前迭代所有需求的 SQL / DMS、轻舟配置确认、DDL 同表冲突与三阶段发布监控。</p>
+            </div>
+
+            <div class="kpi-grid" id="releaseKpiGrid"></div>
+
+            <div class="release-bar-grid">
+              <section class="release-panel-card">
+                <div class="section-head">
+                  <h2>飞书发版文档</h2>
+                  <a id="releaseDocLink" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开文档 ↗</a>
+                </div>
+                <p class="muted-meta" id="releaseDocMeta">尚未生成发版文档，点击右上角「智能识别并同步发版文档」自动扫描分支并同步。</p>
+              </section>
+              <section class="release-panel-card">
+                <div class="section-head">
+                  <h2>三阶段发布监控 (som-radar)</h2>
+                  <button type="button" id="releaseMonitorToggleBtn" class="btn-subtle" hidden>切换监控</button>
+                </div>
+                <p class="muted-meta" id="releaseMonitorMeta">加载监控状态…</p>
+              </section>
+            </div>
+
+            <section class="section-block" id="releaseConflictBlock" hidden>
+              <div class="section-head">
+                <h2>DDL 同表冲突预警</h2>
+              </div>
+              <div class="rel-box" id="releaseConflictList"></div>
+            </section>
+
+            <section class="section-block">
+              <div class="section-head">
+                <h2>迭代上线清单明细</h2>
+                <span class="muted-meta num" id="releaseItemsCount">0 项</span>
+              </div>
+              <div class="release-table" id="releaseItemsTable"></div>
+            </section>
+          </div>
+
+          <!-- 专属主舞台 B：多需求一键并行推进（直接从各需求当前步骤续推） -->
+          <div class="batch-stage" id="batchStage" hidden>
+            <div class="req-header">
+              <div class="req-title-row">
+                <h1 class="req-title">多需求并行编排</h1>
+                <div class="req-links">
+                  <button type="button" id="batchSelectAllBtn" class="btn-subtle">全选当前迭代</button>
+                  <button type="button" id="batchAnalyzeRelBtn" class="btn-subtle">扫描需求关联性</button>
+                </div>
+              </div>
+              <p class="stage-focus-desc">在左侧勾选多个需求，点击「一键开始」即可自动识别每个需求当前进度并直接从当前步骤继续往下推进。</p>
+            </div>
+
+            <!-- 单按钮一键并行控制卡（支持 Qoder 桌面端 / qodercli 后台 / 仅复制提示词，始终自动复制并展示提示词） -->
+            <div class="batch-hero-card">
+              <div class="batch-hero-text">
+                <div class="batch-step-title">一键继续当前步骤</div>
+                <p class="batch-step-desc" id="batchExecutorDesc">自动识别当前步骤并生成对应提示词：点击「一键开始」自动复制提示词并展示在下方，即使未自动跳转也可直接粘贴到 Qoder 创建会话。</p>
+              </div>
+              <div class="batch-hero-ops">
+                <div class="segmented" role="radiogroup" aria-label="批量执行方式" id="batchExecutorSwitch">
+                  <button type="button" role="radio" aria-checked="true" data-executor="qoder_desktop">Qoder 桌面端</button>
+                  <button type="button" role="radio" aria-checked="false" data-executor="qoder_cli">qodercli 后台</button>
+                  <button type="button" role="radio" aria-checked="false" data-executor="copy_prompt">仅复制提示词</button>
+                </div>
+                <button type="button" class="btn-primary batch-start-btn" id="batchStartBtn" data-stage-batch="auto_continue">一键开始</button>
+              </div>
+            </div>
+
+            <div class="batch-result-banner" id="batchResultBanner" hidden></div>
+
+            <!-- 夜间无人值守 L1（仅允许 prd_review / design 只读阶段）+ 实时心跳与晨报 -->
+            <section class="section-block night-l1-card" id="nightL1Card" aria-labelledby="nightL1Heading">
+              <div class="section-head">
+                <div class="qz-head-title">
+                  <div class="prd-title-line">
+                    <h2 id="nightL1Heading">夜间只读批量（L1 无人值守）</h2>
+                    <span class="night-pill is-idle" id="nightHeartbeatPill">空闲</span>
+                  </div>
+                  <span class="muted-meta" id="nightStatusMeta">仅允许 prd_review / design 只读阶段，自动挂 readonly 门禁、心跳探活、连续失败熔断与预算熔断。</span>
+                </div>
+                <div class="night-controls">
+                  <select id="nightStageSelect" class="night-select" aria-label="夜间只读阶段">
+                    <option value="prd_review">PRD 预审 (prd_review)</option>
+                    <option value="design">全栈设计 (design)</option>
+                  </select>
+                  <input type="number" id="nightBudgetInput" class="night-budget-input num" value="180" min="15" max="720" step="15" title="预算时长（分钟）" aria-label="预算分钟数">
+                  <span class="muted-meta">分</span>
+                  <button type="button" id="nightStartBtn" class="btn-primary">启动夜间 L1</button>
+                  <button type="button" id="nightStopBtn" class="btn-danger-text" hidden>停止夜间</button>
+                  <button type="button" id="nightRefreshBtn" class="btn-subtle">刷新</button>
+                </div>
+              </div>
+              <div class="night-metrics-row" id="nightMetricsRow" hidden></div>
+              <details class="night-report-fold" id="nightReportFold">
+                <summary class="night-report-summary">
+                  <span>夜间晨报（watch-report）</span>
+                  <span class="muted-meta num" id="nightReportMeta">暂无晨报</span>
+                </summary>
+                <div class="night-report-toolbar">
+                  <button type="button" id="nightReportGenBtn" class="btn-subtle">立即生成 / 刷新晨报</button>
+                </div>
+                <div class="night-report-body md-body" id="nightReportBody">
+                  <p class="muted-meta">运行夜间 L1 或点击「立即生成 / 刷新晨报」后，此处将渲染需拍板项、外部阻塞、失败中断与时间线。</p>
+                </div>
+              </details>
+            </section>
+
+            <!-- 本次一键开始生成的提示词展示区（可直接逐条复制去 Qoder 创建会话） -->
+            <section class="section-block batch-prompts-panel" id="batchPromptsPanel" aria-labelledby="batchPromptsHeading" hidden>
+              <div class="section-head">
+                <h2 id="batchPromptsHeading">本次生成提示词（已自动复制，可直接粘贴至 Qoder）</h2>
+                <div class="log-actions">
+                  <button type="button" id="copyAllBatchPromptsBtn" class="btn-subtle">复制全部提示词</button>
+                  <button type="button" id="closeBatchPromptsBtn" class="text-btn">收起</button>
+                </div>
+              </div>
+              <div class="batch-prompts-list" id="batchPromptsList"></div>
+            </section>
+
+            <!-- 跨需求关联性与防冲突矩阵 -->
+            <section class="section-block" aria-labelledby="relMatrixHeading">
+              <div class="section-head">
+                <h2 id="relMatrixHeading">跨需求关联性与设计防冲突矩阵</h2>
+                <span class="muted-meta" id="relSummaryMeta">点击「扫描需求关联性」自动检测</span>
+              </div>
+              <div class="rel-box" id="relMatrixBox">
+                <p class="muted-meta">选择 ≥ 2 个需求后自动识别共享业务域（补货/订单/退货/商品/权限）与共改子仓，并在并行设计时自动提醒各 Worker 对齐契约。</p>
+              </div>
+            </section>
+
+            <!-- 多需求并行状态总表 -->
+            <section class="section-block" aria-labelledby="batchTableHeading">
+              <div class="section-head">
+                <h2 id="batchTableHeading">已选需求并行进度 (<span class="num" id="batchStageCount">0</span>)</h2>
+                <span class="muted-meta num" id="batchPoolMeta">并发池空闲</span>
+              </div>
+              <div class="batch-table" id="batchProgressTable"></div>
+              <div class="log-panel" id="batchLogPanel" hidden>
+                <div class="log-head">
+                  <span class="mono" id="batchLogTitle">实时执行日志</span>
+                  <div class="log-actions">
+                    <button type="button" id="copyBatchLogBtn" class="text-btn">复制日志</button>
+                    <button type="button" id="stopBatchSessionBtn" class="btn-danger-text" hidden>中止任务</button>
+                    <button type="button" id="closeBatchLogBtn" class="text-btn">收起</button>
+                  </div>
+                </div>
+                <pre class="log-body mono" id="batchLogBody"></pre>
+              </div>
+            </section>
+          </div>
+
+          <!-- 专属主舞台 A：纯只读单需求进度作战台（18 步细粒度推进标记） -->
+          <div class="detail-stage" id="detailStage" hidden>
+            <div class="req-header">
+              <div class="req-title-row">
+                <div class="req-title-wrap">
+                  <span class="priority-badge" id="reqPriorityBadge" hidden></span>
+                  <h1 id="reqTitle" class="req-title"></h1>
+                </div>
+                <div class="req-links">
+                  <a id="reqPrdLink" class="link-pill is-accent" target="_blank" rel="noopener noreferrer" hidden>PRD ↗</a>
+                  <a id="reqMinutesLink" class="link-pill" target="_blank" rel="noopener noreferrer" hidden>妙记 ↗</a>
+                  <a id="reqSourceLink" class="link-pill" target="_blank" rel="noopener noreferrer">飞书原单 ↗</a>
+                  <button type="button" id="reqCopyBindBtn" class="link-pill" title="复制绑定口令粘贴发进任意 Qoder 会话，3 秒自动锁定绑定该会话">绑定口令</button>
+                  <button type="button" id="reqCopyTitleBtn" class="link-pill" title="复制带需求号的标准标题，方便给 Qoder 会话改名">复制标题</button>
+                  <button type="button" id="reqSessionBtn" class="link-pill is-session">AI 会话 ↗</button>
+                </div>
+              </div>
+              <div class="req-subbar">
+                <div class="req-facts-group">
+                  <span class="req-facts" id="reqFacts"></span>
+                  <span class="req-people" id="reqPeopleMeta" hidden></span>
+                </div>
+                <div class="req-badges-row" id="reqBadgesRow"></div>
+              </div>
+            </div>
+
+            <!-- 整体工作与 Token 消耗全景可视化 -->
+            <section class="section-block work-viz-card" id="workVizCard" aria-labelledby="workVizHeading">
+              <div class="section-head">
+                <div class="qz-head-title">
+                  <div class="prd-title-line">
+                    <h2 id="workVizHeading">整体工作与 Token 消耗可视化</h2>
+                    <span class="work-viz-source-badge" id="workVizSourceBadge">加载中…</span>
+                  </div>
+                  <span class="muted-meta" id="workVizSubtitle">按阶段与步骤精准归因每一步消耗，直观呈现上下文水位、压缩次数与消耗热点。</span>
+                </div>
+                <button type="button" id="toggleWorkVizBtn" class="btn-subtle" aria-expanded="true">收起全景</button>
+              </div>
+              <div class="work-viz-body" id="workVizBody">
+                <div class="work-viz-kpis" id="workVizKpis"></div>
+                <div class="work-viz-grid">
+                  <div class="work-viz-panel">
+                    <div class="work-viz-panel-head">
+                      <span class="work-viz-panel-title">6 阶段进度与消耗分布</span>
+                      <span class="muted-meta">点击任一阶段切换下方明细</span>
+                    </div>
+                    <div class="work-viz-stages" id="workVizStages"></div>
+                  </div>
+                  <div class="work-viz-panel">
+                    <div class="work-viz-panel-head">
+                      <span class="work-viz-panel-title" id="workVizChartTitle">上下文水位与压缩走势</span>
+                      <span class="muted-meta" id="workVizChartMeta">红点 = 上下文压缩 · 虚线 = 75% 预警</span>
+                    </div>
+                    <div class="work-viz-chart" id="workVizChart"></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 雕塑感 6 阶段连贯管道步进器 -->
+            <nav class="pipeline" id="stageStepper" aria-label="交付阶段进度"></nav>
+
+            <!-- 当前阶段细粒度进度看板（纯只读 + 轻点状态可快速标记推进） -->
+            <section class="stage-focus" aria-labelledby="focusStageTitle">
+              <div class="stage-focus-head">
+                <div>
+                  <h2 id="focusStageTitle" class="stage-focus-title">阶段进度</h2>
+                  <p id="focusStageDesc" class="stage-focus-desc"></p>
+                </div>
+                <div class="stage-focus-ops">
+                  <span class="stage-count-pill num" id="focusStageProgress">0/0 已完成</span>
+                </div>
+              </div>
+              <div class="task-stack" id="focusTaskList"></div>
+            </section>
+
+            <!-- 关联文档与本地产出（飞书文档直接跳转，本地文档点击全量阅读） -->
+            <section class="section-block docs-center-card" id="docsCenterCard" aria-labelledby="docsCenterHeading">
+              <div class="section-head">
+                <div class="qz-head-title">
+                  <div class="prd-title-line">
+                    <h2 id="docsCenterHeading">关联文档与本地产出</h2>
+                    <span class="meta-pill is-muted num" id="docsCenterSummary">读取中…</span>
+                  </div>
+                  <span class="muted-meta">飞书文档点击直达跳转；本地生成文档（预审、设计、仓库文档、用例、审查报告、图表等）点击即可在线查看全文。</span>
+                </div>
+                <button type="button" id="refreshDocsBtn" class="btn-subtle">刷新文档</button>
+              </div>
+
+              <div class="docs-group">
+                <div class="docs-group-head">
+                  <span class="docs-group-title">飞书文档（点击跳转 ↗）</span>
+                  <span class="muted-meta num" id="feishuDocsCount">0 篇</span>
+                </div>
+                <div class="feishu-docs-grid" id="feishuDocsGrid"></div>
+              </div>
+
+              <div class="docs-group">
+                <div class="docs-group-head">
+                  <span class="docs-group-title">本地生成文档（点击在线查看）</span>
+                  <span class="muted-meta num" id="localDocsCount">0 份</span>
+                </div>
+                <div class="local-docs-grid" id="localDocsGrid"></div>
+                <details class="docs-extra-fold" id="localDocsExtraFold" hidden>
+                  <summary id="localDocsExtraSummary">展开更多过程文件与源稿</summary>
+                  <div class="local-docs-grid is-compact" id="localDocsExtraGrid"></div>
+                </details>
+              </div>
+            </section>
+
+            <!-- 外部阻塞与接缝台账（seams.yaml 同步展示，支持一键标记闭合） -->
+            <section class="section-block seams-card" id="seamsCard" aria-labelledby="seamsHeading" hidden>
+              <div class="section-head">
+                <div class="qz-head-title">
+                  <div class="prd-title-line">
+                    <h2 id="seamsHeading">外部接缝阻塞台账</h2>
+                    <span class="seams-count-badge" id="seamsCountBadge"></span>
+                  </div>
+                  <span class="muted-meta">外部供数、宿主权限、第三方契约缺口会记录于 seams.yaml 并同步阻断对应节点，闭合后自动解锁。</span>
+                </div>
+                <button type="button" id="addSeamBtn" class="btn-subtle">+ 登记外部阻塞</button>
+              </div>
+              <div class="seams-list" id="seamsList"></div>
+            </section>
+
+            <!-- PRD 点对点评论预审与追踪看板（纯只读：AI 预审后自动评论并拉群，无问题直接放行） -->
+            <section class="section-block prd-card" id="prdReviewCard" aria-labelledby="prdHeading">
+              <div class="section-head">
+                <div class="qz-head-title">
+                  <div class="prd-title-line">
+                    <h2 id="prdHeading">PRD 预审与点对点评论追踪</h2>
+                    <a id="prdOpenLink" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开 PRD ↗</a>
+                  </div>
+                  <span class="muted-meta" id="prdSyncMeta">AI 预审完成后自动写入点对点评论并拉群 @产研评审产品；无问题则直接放行。</span>
+                </div>
+                <div class="prd-head-ops">
+                  <button type="button" id="prdResolveAllBtn" class="btn-subtle prd-resolve-all-btn" hidden>全部确认解决</button>
+                  <span class="prd-verdict-badge" id="prdVerdictBadge" hidden></span>
+                </div>
+              </div>
+
+              <div class="prd-pass-banner" id="prdPassBanner" hidden></div>
+
+              <div class="prd-kpi-row" id="prdKpiRow">
+                <div class="prd-kpi is-unreplied"><span class="prd-kpi-label">待产品回复</span><strong class="num" id="prdCountUnreplied">0</strong></div>
+                <div class="prd-kpi is-pm-replied"><span class="prd-kpi-label">产品已回复·待二次确认</span><strong class="num" id="prdCountPmReplied">0</strong></div>
+                <div class="prd-kpi is-resolved"><span class="prd-kpi-label">已二次确认解决</span><strong class="num" id="prdCountResolved">0</strong></div>
+              </div>
+
+              <div class="prd-thread-list" id="prdThreadList"></div>
+            </section>
+
+            <!-- 轻舟交付状态看板（支持轻舟 MCP 一键同步、补任务、建分支并绑迭代） -->
+            <section class="section-block qz-card" id="qingzhouCard" aria-labelledby="qzHeading">
+              <div class="section-head">
+                <div class="qz-head-title">
+                  <h2 id="qzHeading">轻舟交付状态 (MCP)</h2>
+                  <span class="muted-meta" id="qzSyncMeta">自动同步本需求的前后端服务、需求分支与迭代部署状态</span>
+                </div>
+                <div class="prd-head-ops">
+                  <button type="button" id="qzSyncMcpBtn" class="btn-subtle" title="调用轻舟 MCP 同步任务、分支与 PRD 上下文">同步 MCP</button>
+                  <button type="button" id="qzCreateBranchBtn" class="btn-subtle" title="调用轻舟 MCP 补任务、建需求分支并绑定规划版本迭代（锁死版本号日期防误建次日分支）">+ MCP 建分支</button>
+                </div>
+              </div>
+              <div class="qz-task-list" id="qzTaskList"></div>
+            </section>
+
+            <!-- 后台运行会话（仅存在会话时显示） -->
+            <section class="section-block" id="sessionsSection" aria-labelledby="sessionsHeading" hidden>
+              <div class="section-head">
+                <h2 id="sessionsHeading">关联后台会话</h2>
+                <span class="muted-meta num" id="poolMeta">并发池空闲</span>
+              </div>
+              <div class="session-list" id="sessionList"></div>
+              <div class="log-panel" id="logPanel" hidden>
+                <div class="log-head">
+                  <span class="mono" id="logTitle">实时日志</span>
+                  <div class="log-actions">
+                    <button type="button" id="copyLogBtn" class="text-btn">复制日志</button>
+                    <button type="button" id="stopSessionBtn" class="btn-danger-text" hidden>中止任务</button>
+                  </div>
+                </div>
+                <pre class="log-body mono" id="logBody"></pre>
+              </div>
+            </section>
+
+            <details class="all-nodes-fold" id="allNodesFold">
+              <summary id="allNodesSummary">展开全部 17 项细粒度进度总览</summary>
+              <div class="all-nodes-table" id="allNodesTable"></div>
+            </details>
+          </div>
+        </section>
+
+        <!-- Layer 3: 柔和退后的右侧检查面板（Markdown 渲染 + 上一迭代 Diff + Path 日报） -->
+        <aside class="sheet sheet-inspector" id="inspectorPane" aria-label="契约与监控检查栏">
+          <div class="tablist" role="tablist" aria-label="检查面板" id="inspectorTabs">
+            <button type="button" role="tab" id="tab-artifacts" aria-selected="true" data-panel="panel-artifacts">契约文档</button>
+            <button type="button" role="tab" id="tab-iterbase" aria-selected="false" data-panel="panel-iterbase">上一迭代</button>
+            <button type="button" role="tab" id="tab-pathreport" aria-selected="false" data-panel="panel-pathreport">Path 日报</button>
+          </div>
+
+          <div class="tabpanel-wrap">
+            <div role="tabpanel" id="panel-artifacts" aria-labelledby="tab-artifacts" tabindex="0">
+              <div class="panel-inner" id="artifactsContent">
+                <p class="muted-meta">选中需求后自动读取本地契约文档。</p>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="panel-iterbase" aria-labelledby="tab-iterbase" hidden>
+              <div class="panel-inner">
+                <div class="tool-row">
+                  <input type="text" id="iterBaseRepos" class="text-input" value="som,som-mall,xlb_som_web" aria-label="扫描子仓">
+                  <button type="button" id="runIterBaseBtn" class="btn-subtle">刷新</button>
+                </div>
+                <p class="muted-meta">核对 origin/prod 与未合入的上一迭代分支增量。</p>
+                <div id="iterBaseResult" class="iterbase-result"></div>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="panel-pathreport" aria-labelledby="tab-pathreport" hidden>
+              <div class="panel-inner">
+                <div class="tool-row">
+                  <input type="text" id="pathReportRepos" class="text-input" value="som,som-mall" aria-label="统计子仓">
+                  <button type="button" id="runPathReportBtn" class="btn-subtle">生成日报</button>
+                </div>
+                <p class="muted-meta">解析迭代新增/变更 Path，生成测试/灰度/生产 VictoriaLogs 验证日报。</p>
+                <div id="pathReportResult" class="iterbase-result"></div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+  </div>
+
+  <!-- 原生弹窗 1：本机工具与 MCP 环境体检 -->
+  <dialog id="envDialog" class="dialog dialog-wide" aria-labelledby="envDialogTitle">
+    <div class="dialog-head">
+      <h2 id="envDialogTitle">本机工具与 MCP 环境体检</h2>
+      <div class="dialog-row">
+        <button type="button" id="recheckEnvBtn" class="btn-subtle">重新检测</button>
+        <button type="button" id="installAllEnvBtn" class="btn-primary" hidden>一键补齐</button>
+        <button type="button" id="closeEnvBtn" class="btn-subtle">关闭</button>
+      </div>
+    </div>
+    <div class="dialog-body">
+      <div class="playbook-doctor-box" id="playbookDoctorSection">
+        <div class="playbook-doctor-head">
+          <div>
+            <strong>按剧本前置探针 (doctor --for)</strong>
+            <div class="muted-meta" id="playbookDoctorSummary">按当前要执行的剧本检查飞书精确 Scope、轻舟 MCP、观测网关与门禁 Hooks。</div>
+          </div>
+          <div class="dialog-row">
+            <select id="playbookDoctorSelect" aria-label="选择检查剧本">
+              <option value="review">PRD 预审 (review)</option>
+              <option value="design">全栈设计 (design)</option>
+              <option value="build">开发与审查 (build)</option>
+              <option value="ship">发测与上线 (ship)</option>
+              <option value="price-money">P0 金额/价格域 (price-money)</option>
+              <option value="order-write">P0 下单写链路 (order-write)</option>
+              <option value="return-transfer">P0 退货/切仓域 (return-transfer)</option>
+              <option value="replenish-unified">P0 补货/统配域 (replenish-unified)</option>
+            </select>
+            <button type="button" id="playbookDoctorRecheckBtn" class="btn-subtle">强制复检</button>
+          </div>
+        </div>
+        <div class="playbook-doctor-list" id="playbookDoctorList"></div>
+      </div>
+      <p class="muted-meta" id="envSummary">正在检测本机 CLI、MCP、门禁 Hooks 与 Skills…</p>
+      <div class="env-list" id="envList"></div>
+    </div>
+  </dialog>
+
+  <!-- 原生弹窗 2：工具箱与自动化设置 -->
+  <dialog id="toolboxDialog" class="dialog" aria-labelledby="toolboxTitle">
+    <div class="dialog-head">
+      <h2 id="toolboxTitle">工具箱与工作台设置</h2>
+      <button type="button" id="closeToolboxBtn" class="btn-subtle">关闭</button>
+    </div>
+    <div class="dialog-body">
+      <div class="dialog-group">
+        <h3>并发槽位</h3>
+        <label class="control-inline" for="concurrencySelect">
+          <span>后台最大并发数</span>
+          <select id="concurrencySelect">
+            <option value="1">1 路（省内存）</option>
+            <option value="2" selected>2 路（推荐）</option>
+            <option value="3">3 路</option>
+            <option value="4">4 路</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="dialog-group">
+        <h3>定时自动化</h3>
+        <div class="auto-switches">
+          <label class="check-row"><input type="checkbox" id="nutPollToggle"> 定时拉取坚果已发布研发冒烟用例并自动触发冒烟提测（每 30 分钟）</label>
+          <label class="check-row"><input type="checkbox" id="dailyReportToggle" checked> 提测后每日自动生成增量/变更 Path 三环境使用验证日报</label>
+        </div>
+      </div>
+
+      <div class="dialog-group">
+        <h3>飞书团队作战总盘</h3>
+        <div class="dialog-row">
+          <button type="button" id="teamSyncBtn" class="btn-subtle">同步当前需求到总盘</button>
+          <a id="teamBoardLink" class="text-link" target="_blank" rel="noopener noreferrer">打开飞书作战总盘 ↗</a>
+        </div>
+      </div>
+
+      <div class="dialog-group">
+        <h3>坚果截图免弹窗直贴</h3>
+        <div class="tool-row">
+          <input type="text" id="copyImagePath" class="text-input" placeholder="/path/to/screenshots" aria-label="截图目录或文件">
+          <button type="button" id="copyImageBtn" class="btn-subtle">写入剪贴板</button>
+        </div>
+      </div>
+
+      <div class="dialog-group">
+        <h3>经典工作台视图</h3>
+        <div class="dialog-row">
+          <span class="muted-meta is-flush">如需对照原版 14 步或老版面板，可随时打开兼容视图。</span>
+          <a href="/panel" class="text-link" target="_blank" rel="noopener noreferrer">打开经典 /panel ↗</a>
+        </div>
+      </div>
+
+      <pre class="mono tool-output" id="toolOutput" hidden></pre>
+    </div>
+  </dialog>
+
+  <!-- 原生弹窗 4：测试环境配置（轻舟测试泳道 & 测试 Token） -->
+  <dialog id="testEnvDialog" class="dialog" aria-labelledby="testEnvTitle">
+    <div class="dialog-head">
+      <h2 id="testEnvTitle">测试环境泳道与 Token</h2>
+      <button type="button" id="closeTestEnvBtn" class="btn-subtle">关闭</button>
+    </div>
+    <div class="dialog-body">
+      <div class="dialog-group">
+        <h3>轻舟测试泳道 (Whistle baggage)</h3>
+        <p class="muted-meta" id="laneDialogMeta">仅作用于 *.ali-test.xlbsoft.com 与 *.ali-dev.xlbsoft.com，绝不触碰线上。</p>
+        <div class="tool-row">
+          <input type="text" id="laneInput" class="text-input mono" placeholder="填迭代号如 i20270111 或 som.som=i20270111" aria-label="轻舟测试泳道配置">
+          <button type="button" id="laneApplyBtn" class="btn-primary">开启</button>
+          <button type="button" id="laneDisableBtn" class="btn-subtle">关闭</button>
+        </div>
+        <div class="quick-pills" id="laneQuickPills"></div>
+      </div>
+
+      <div class="dialog-group">
+        <h3>测试环境登录 Token（0600 本地保存）</h3>
+        <p class="muted-meta" id="tokenDialogMeta">供 curl / 自动冒烟读取，绝不写入 Git 或日志。</p>
+        <div class="tool-row">
+          <input type="password" id="tokenInput" class="text-input mono" placeholder="粘贴测试环境 Token（留空点清空）" aria-label="测试环境 Token">
+          <button type="button" id="tokenSaveBtn" class="btn-primary">保存</button>
+          <button type="button" id="tokenClearBtn" class="btn-subtle">清空</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生弹窗 3：任务指令预览 -->
+  <dialog id="promptDialog" class="dialog" aria-labelledby="promptDialogTitle">
+    <div class="dialog-head">
+      <h2 id="promptDialogTitle">任务指令预览</h2>
+      <button type="button" id="closePromptBtn" class="btn-subtle">关闭</button>
+    </div>
+    <div class="dialog-body">
+      <pre class="mono prompt-preview" id="promptPreviewBody"></pre>
+      <div class="dialog-row dialog-foot">
+        <button type="button" id="copyPromptBtn" class="btn-subtle">复制指令</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生弹窗 5：本地文档全量阅读器 -->
+  <dialog id="docViewerDialog" class="dialog dialog-viewer" aria-labelledby="docViewerTitle">
+    <div class="dialog-head doc-viewer-head">
+      <div class="doc-viewer-title-wrap">
+        <div class="doc-viewer-title-line">
+          <span class="doc-kind-badge" id="docViewerBadge">MD</span>
+          <h2 id="docViewerTitle">文档预览</h2>
+        </div>
+        <div class="doc-viewer-meta mono" id="docViewerMeta"></div>
+      </div>
+      <div class="doc-viewer-actions">
+        <button type="button" id="docViewerModeBtn" class="btn-subtle" hidden>切换原文</button>
+        <button type="button" id="docViewerCopyBtn" class="btn-subtle" hidden>复制全文</button>
+        <button type="button" id="docViewerCopyPathBtn" class="btn-subtle">复制路径</button>
+        <a id="docViewerDownloadLink" class="btn-subtle" target="_blank" rel="noopener noreferrer" hidden>下载</a>
+        <button type="button" id="closeDocViewerBtn" class="btn-primary">关闭</button>
+      </div>
+    </div>
+    <div class="dialog-body doc-viewer-body" id="docViewerBody"></div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/v2/v2.js" defer></script>
+</body>
+</html>

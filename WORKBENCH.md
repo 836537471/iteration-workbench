@@ -144,15 +144,7 @@ node scripts/wb.mjs archive-record 20261209 7171152641 \
   --doc-title "统配售后：近一年补货关系逻辑调整-后端设计" \
   --doc-token "<docToken>" --revision 1
 
-# 7. 轻舟 MCP 直连（免外部 Chrome 刷新需求、建分支、部署与状态查询）
-node scripts/wb.mjs qingzhou-refresh [--versions 20261225,20261228]
-node scripts/wb.mjs qingzhou-sync 7195094458 --apply
-node scripts/wb.mjs qingzhou-add-task 7195094458 --service som-mall --namespace som
-node scripts/wb.mjs qingzhou-branch 7195094458 --service som-mall --iteration 20261228
-node scripts/wb.mjs qingzhou-deploy 7195094458 --service som-mall --message "feat: xxx"
-node scripts/wb.mjs qingzhou-deploy-status 7195094458 --service som-mall --lanes
-
-# 8. 执行 HTTP 接口校验与 JSON 路径断言（自动将 Authorization / Token / Cookie 脱敏为 <REDACTED>）
+# 7. 执行 HTTP 接口校验与 JSON 路径断言（自动将 Authorization / Token / Cookie 脱敏为 <REDACTED>）
 node scripts/wb.mjs verify-curl \
   --url "https://api-test.example.com/v1/demo" \
   --method POST \

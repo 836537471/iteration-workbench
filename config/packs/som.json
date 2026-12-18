@@ -1,0 +1,27 @@
+{
+  "department": "SOM",
+  "name": "门店营运",
+  "defaultTrack": "fast",
+  "mode": "optional_enhancement",
+  "teamBoard": {
+    "name": "门店营运-迭代交付与发版作战总盘",
+    "url": "https://gaor4awyz1u.feishu.cn/base/ZzdSbn9j4aZmBasw4uRcqFDLnte",
+    "baseToken": "ZzdSbn9j4aZmBasw4uRcqFDLnte",
+    "tableId": "tblt0tJVgM6Ws6Y7"
+  },
+  "repos": {
+    "backend": ["som", "som-mall", "erp-mall", "erp-distribute-som", "som-dataproc", "bi_adapter", "mall-support"],
+    "pc": ["xlb_som_web"],
+    "rn": ["remote-app-erp"]
+  },
+  "skills": {
+    "prdReview": "store-ops-prd-review",
+    "delivery": "store-ops-delivery",
+    "pcFrontend": "frontend-backend-handbook",
+    "rnFrontend": "design-to-code-max",
+    "uiSystem": "xlb-ui-design-system",
+    "sqlReview": "oceanbase-sql-review",
+    "smoke": "auto-smoke"
+  },
+  "somRadarUrl": "https://som-radar--som.ali-test.xlbsoft.com"
+}

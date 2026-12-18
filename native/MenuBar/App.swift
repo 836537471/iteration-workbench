@@ -251,6 +251,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     var onModalPresentationChanged: ((Bool) -> Void)?
     var onRequestClosePopover: (() -> Void)?
     var items: [Requirement] = []
+    private var hasBridgeItems = false
     var activity: [String: ActivityThread] = [:]
     var activityThreads: [ActivityThread] = []
     var activityStatus: String?
@@ -310,6 +311,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     var expandedSteps = Set<String>()
     var expandedRepos = Set<String>()
     var expandedUsage = Set<String>()
+    var expandedDagPipeline = Set<String>()
+    var expandedExtraDocs = Set<String>()
+    var docPreviewWindow: NSWindow?
     var blockerFilter: BlockerFilter = .all
     var refreshSnapshot: RefreshSnapshot?
     var refreshSummaryExpanded = false
@@ -338,6 +342,8 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
     let testTokenIcon = symbol("key.fill", color: .secondaryLabelColor, size: 12)
     var testTokenRow: NSStackView?
     var qingzhouLaneSummary: QingzhouLaneSummary = .empty
+    var mcpStatus: McpStatusSummary?
+    let mcpStatusButton = ActionButton("MCP") {}
     var updatingLane = false
     let laneField = NSTextField()
     let laneStatusLabel = text("未开启", size: 11, weight: .medium, color: .secondaryLabelColor)
@@ -649,14 +655,20 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         iterationPicker.setAccessibilityLabel("选择SOM迭代")
         iterationPicker.target = self; iterationPicker.action = #selector(iterationChanged)
         iterationPicker.widthAnchor.constraint(equalToConstant: 168).isActive = true
+        let importFeishuButton = ActionButton("导入飞书") { [weak self] in self?.promptImportFeishuRequirement() }
+        importFeishuButton.chip(PanelStyle.violet, selected: false)
+        importFeishuButton.toolTip = "按飞书需求链接或 ID 导入纯前端/非后端主责需求（不受后端列表过滤限制）"
         let refreshButton = ActionButton("刷新需求") { [weak self] in self?.syncRequirements() }
         refreshButton.chip(PanelStyle.blue, selected: false)
         refreshButton.toolTip = "通过轻舟 MCP / Meegle 同步当前迭代需求"
         updateWorkbenchButton.chip(PanelStyle.teal, selected: false)
         updateWorkbenchButton.toolTip = "手动拉取最新工作台代码，按需热重启或重编菜单栏应用"
         updateWorkbenchButton.handler = { [weak self] in self?.triggerSelfUpdate(force: false) }
+        mcpStatusButton.chip(PanelStyle.teal, selected: false)
+        mcpStatusButton.toolTip = "点击实测轻舟 MCP 连通性与可用工具数"
+        mcpStatusButton.handler = { [weak self] in self?.checkMcpHealthAction() }
 
-        // Top Bar Row 1: Brand + Iteration + Working Pill + Summary + Update + Refresh + More
+        // Top Bar Row 1: Brand + Iteration + Working Pill + Summary + MCP + Update + Import + Refresh + More
         let heading = stack([
             symbol("square.stack.3d.up.fill", color: PanelStyle.blue, size: 22),
             headingTitle,
@@ -664,7 +676,9 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             workingPill,
             summary,
             spacer(),
+            mcpStatusButton,
             updateWorkbenchButton,
+            importFeishuButton,
             refreshButton,
             more,
         ], horizontal: true, spacing: 8)
@@ -883,8 +897,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                         if let refreshAt { signaturePayload.append(Data(refreshAt.utf8)) }
                         if let refreshSummary, let data = try? encoder.encode(refreshSummary) { signaturePayload.append(data) }
                         if let localUpdatedAt { signaturePayload.append(Data(localUpdatedAt.utf8)) }
-                        let changed = signaturePayload != self.localSignature || clientChanged || schedulesChanged
-                        self.items = incoming
+                        let changed = (!self.hasBridgeItems && signaturePayload != self.localSignature) || clientChanged || schedulesChanged
+                        if !self.hasBridgeItems {
+                            self.items = incoming
+                        }
                         self.storedRefreshAt = refreshAt
                         self.storedRefreshSummary = refreshSummary
                         self.storedLocalUpdatedAt = localUpdatedAt
@@ -922,6 +938,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             do {
                 let snapshot = try JSONDecoder().decode(BridgeSnapshot.self, from: data)
                 let wasAvailable = self.bridgeAvailable; self.bridgeAvailable = true
+                if let bridgeItems = snapshot.items, !bridgeItems.isEmpty {
+                    self.hasBridgeItems = true
+                    self.items = bridgeItems
+                }
                 // The agent's writer connection can recover SQLite's
                 // WAL before the native read-only connection reopens it.
                 if !wasAvailable { self.refresh(includeBridge: false) }
@@ -930,6 +950,10 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                     UserDefaults.standard.set(parsed.rawValue, forKey: "selectedWorkbenchClient")
                 }
                 if let clients = snapshot.clients { self.clientStatuses = clients }
+                if let mcp = snapshot.mcp {
+                    self.mcpStatus = mcp
+                    self.updateMcpStatusUI()
+                }
                 if let ocr = snapshot.ocr { self.ocrStatus = ocr }
                 if let update = snapshot.selfUpdate { self.applySelfUpdateStatus(update, fromPoll: false) }
                 if let tokenSummary = snapshot.testToken {
@@ -977,12 +1001,34 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 }
                 let receiptsSignature: [String: String] = snapshot.continuations.mapValues { $0?.status ?? "" }
                 let draftsSignature: [String: String] = draftStates.mapValues { "\($0.status):\($0.client ?? "")" }
+                let itemsSignature: [[String: Any]] = (snapshot.items ?? []).map { it in
+                    let doneSteps = (it.steps ?? [:]).values.filter { $0.status == "done" || $0.status == "exempt" }.count
+                    return [
+                        "id": it.id,
+                        "step": it.currentStep ?? "",
+                        "next": it.nextAction ?? "",
+                        "att": it.attention ?? "",
+                        "mode": it.deliveryMode ?? "",
+                        "thread": it.threadId ?? "",
+                        "doneSteps": doneSteps,
+                        "dagDone": it.dagSummary?.done ?? -1,
+                        "dagTotal": it.dagSummary?.total ?? -1,
+                        "dagKey": it.dagSummary?.currentNodeKey ?? "",
+                        "dagStatus": it.dagSummary?.currentNodeStatus ?? "",
+                        "prdPending": it.prdReview?.summary?.pmReplied ?? -1,
+                        "prdResolved": it.prdReview?.summary?.resolved ?? -1,
+                        "feishuDocs": it.feishuDocs?.count ?? 0,
+                        "localDocs": it.localDocs?.count ?? 0,
+                        "healthCalls": it.sessionHealth?.toolCalls ?? 0,
+                    ]
+                }
                 let signatureObject: [String: Any] = [
                     "activeClient": snapshot.activeClient ?? self.activeClient.rawValue,
                     "activityStatus": snapshot.activity.status,
                     "activity": activitySignature,
                     "receipts": receiptsSignature,
                     "drafts": draftsSignature,
+                    "items": itemsSignature,
                     "usage": usageState,
                     "refreshStatus": snapshot.requirementRefresh.status,
                     "refreshAt": snapshot.requirementRefresh.lastSuccessAt ?? "",
@@ -1564,13 +1610,21 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let row = stack(rowViews, horizontal: true, spacing: 6)
         let title = text(item.title, size: 15, weight: .semibold, color: PanelStyle.ink, lines: 2)
         title.toolTip = item.title
-        let stageText = stageDescription(item, derived: derived)
+        let dagProgressDone = (item.dagSummary?.total ?? 0) > 0 ? (item.dagSummary?.done ?? 0) : item.doneCount(workflow)
+        let dagProgressTotal = (item.dagSummary?.total ?? 0) > 0 ? (item.dagSummary?.total ?? workflow.count) : workflow.count
+        let stageText: String = {
+            if let dag = item.dagSummary, dag.total > 0, let curName = dag.currentNodeName, !curName.isEmpty, item.inIteration, !complete {
+                let stagePrefix = dag.currentNodeStage.map { "阶段 \($0) · " } ?? ""
+                return "\(stagePrefix)\(curName)"
+            }
+            return stageDescription(item, derived: derived)
+        }()
         let stage = text(stageText, size: 11, color: .secondaryLabelColor)
         stage.toolTip = stageText
         let progress = NSProgressIndicator(); progress.style = .bar; progress.isIndeterminate = false
-        progress.minValue = 0; progress.maxValue = Double(workflow.count); progress.doubleValue = Double(item.doneCount(workflow)); progress.controlSize = .small
-        progress.setAccessibilityLabel("\(item.title)：\(item.doneCount(workflow))/\(workflow.count)步已核对")
-        let caption = text("\(item.doneCount(workflow))/\(workflow.count)", size: 10, weight: .medium, color: .secondaryLabelColor)
+        progress.minValue = 0; progress.maxValue = Double(max(1, dagProgressTotal)); progress.doubleValue = Double(dagProgressDone); progress.controlSize = .small
+        progress.setAccessibilityLabel("\(item.title)：\(dagProgressDone)/\(dagProgressTotal)步已核对")
+        let caption = text("\(dagProgressDone)/\(dagProgressTotal)", size: 10, weight: .medium, color: .secondaryLabelColor)
         caption.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
         let progressRow = stack([progress, caption], horizontal: true)
         let body = stack([row, title, stage], spacing: 9)
@@ -1706,11 +1760,20 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         topViews.append(status)
         let top = stack(topViews, horizontal: true, spacing: 6)
         let title = text(item.title, size: 18, weight: .semibold, color: PanelStyle.ink, lines: 0)
-        let stage = text(stageDescription(item, derived: derived), size: 12, color: .secondaryLabelColor, lines: 0)
+        let detailProgressDone = (item.dagSummary?.total ?? 0) > 0 ? (item.dagSummary?.done ?? 0) : item.doneCount(workflow)
+        let detailProgressTotal = (item.dagSummary?.total ?? 0) > 0 ? (item.dagSummary?.total ?? workflow.count) : workflow.count
+        let detailStageText: String = {
+            if let dag = item.dagSummary, dag.total > 0, let curName = dag.currentNodeName, !curName.isEmpty, item.inIteration, !complete {
+                let stagePrefix = dag.currentNodeStage.map { "阶段 \($0) · " } ?? ""
+                return "\(stagePrefix)\(curName)"
+            }
+            return stageDescription(item, derived: derived)
+        }()
+        let stage = text(detailStageText, size: 12, color: .secondaryLabelColor, lines: 0)
         let progress = NSProgressIndicator(); progress.style = .bar; progress.isIndeterminate = false
-        progress.minValue = 0; progress.maxValue = Double(workflow.count); progress.doubleValue = Double(item.doneCount(workflow)); progress.controlSize = .small
-        progress.setAccessibilityLabel("\(item.doneCount(workflow))/\(workflow.count) 步已核对")
-        let progressRow = stack([progress, text("\(item.doneCount(workflow))/\(workflow.count)", size: 12, weight: .medium, color: PanelStyle.blue)], horizontal: true)
+        progress.minValue = 0; progress.maxValue = Double(max(1, detailProgressTotal)); progress.doubleValue = Double(detailProgressDone); progress.controlSize = .small
+        progress.setAccessibilityLabel("\(detailProgressDone)/\(detailProgressTotal) 步已核对")
+        let progressRow = stack([progress, text("\(detailProgressDone)/\(detailProgressTotal)", size: 12, weight: .medium, color: PanelStyle.blue)], horizontal: true)
         let hero = stack([top, title, stage, progressRow], spacing: 10)
         if item.inIteration {
             hero.addArrangedSubview(deliveryProfileBar(for: item))
@@ -1760,11 +1823,51 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             btn.isBordered = false; btn.contentTintColor = PanelStyle.blue; btn.font = .systemFont(ofSize: 11, weight: .medium)
             metaQuickViews.append(btn)
         }
-        if let minUrl = item.minutesUrl, !minUrl.isEmpty, let url = URL(string: minUrl) {
+        if let minUrl = item.minutesUrl, !minUrl.isEmpty, !minUrl.contains("project.feishu.cn/"), let url = URL(string: minUrl) {
             let btn = ActionButton("妙记 ↗") { NSWorkspace.shared.open(url) }
             btn.isBordered = false; btn.contentTintColor = PanelStyle.teal; btn.font = .systemFont(ofSize: 11, weight: .medium)
             metaQuickViews.append(btn)
         }
+        let openQoderBtn = ActionButton(item.boundClient == .qoder ? "Qoder 会话 ↗" : "打开 Qoder ↗") { [weak self] in
+            self?.openQoderSession(for: item)
+        }
+        openQoderBtn.isBordered = false; openQoderBtn.contentTintColor = PanelStyle.violet; openQoderBtn.font = .systemFont(ofSize: 11, weight: .semibold)
+        openQoderBtn.toolTip = "直连已绑定的 Qoder 桌面端原会话（不会新建重复会话）"
+        metaQuickViews.append(openQoderBtn)
+
+        let copyBindBtn = ActionButton("绑定口令") { [weak self] in
+            let phrase = "绑定工作台 #\(item.id)（无需回复，已将本 Qoder 会话绑定到「\(item.title)」）"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(phrase, forType: .string)
+            self?.showNotice("已复制 #\(item.id) 绑定口令：粘贴发进任意 Qoder 会话即可自动锁定绑定。")
+        }
+        copyBindBtn.isBordered = false; copyBindBtn.contentTintColor = .secondaryLabelColor; copyBindBtn.font = .systemFont(ofSize: 11, weight: .medium)
+        copyBindBtn.toolTip = "复制绑定口令粘贴发进任意 Qoder 会话，刷新即自动绑定"
+        metaQuickViews.append(copyBindBtn)
+
+        let copyStdTitleBtn = ActionButton("复制标题") { [weak self] in
+            let stdTitle = "\(item.title)（#\(item.id)）"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(stdTitle, forType: .string)
+            self?.showNotice("已复制标准标题：\(stdTitle)")
+        }
+        copyStdTitleBtn.isBordered = false; copyStdTitleBtn.contentTintColor = .secondaryLabelColor; copyStdTitleBtn.font = .systemFont(ofSize: 11, weight: .medium)
+        metaQuickViews.append(copyStdTitleBtn)
+
+        if let sh = item.sessionHealth, let calls = sh.toolCalls, calls > 0, (sh.level == "high" || sh.level == "warn") {
+            let compactBtn = ActionButton("⚠ 会话\(calls)次·复制/compact") { [weak self] in
+                let cmd = "/compact 保留需求 #\(item.id)（\(item.title)）的契约目录、分支名、已完成步骤和下一步目标，压缩历史源码阅读与调试日志"
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(cmd, forType: .string)
+                self?.showNotice("已复制 /compact 压缩指令：粘贴到 Qoder 发送即可立省后续 60%+ Token。")
+            }
+            compactBtn.isBordered = false
+            compactBtn.contentTintColor = sh.level == "high" ? PanelStyle.red : PanelStyle.amber
+            compactBtn.font = .systemFont(ofSize: 11, weight: .semibold)
+            compactBtn.toolTip = sh.advice ?? "建议在 Qoder 敲 /compact 压缩上下文再续推"
+            metaQuickViews.append(compactBtn)
+        }
+
         if !metaQuickViews.isEmpty {
             metaQuickViews.append(spacer())
             hero.addArrangedSubview(stack(metaQuickViews, horizontal: true, spacing: 8))
@@ -1813,32 +1916,11 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
             }
         }
 
+        renderDagPipelineSection(item)
+        renderDocsCenterSection(item)
         renderPrdReviewSection(item)
         renderReleaseSection(item)
         renderCodeAndPreflightSection(item)
-
-        let links = item.links ?? []
-        var documents: [NSView] = links.map { linkButton($0.name + " ↗", target: $0.url) }
-        for file in item.localArtifacts ?? [] {
-            let button = ActionButton(file.name + " ↗") {
-                guard file.path.hasPrefix(self.configuration.workspace + "/") || file.path.hasPrefix(NSHomeDirectory() + "/") else { return }
-                NSWorkspace.shared.open(URL(fileURLWithPath: file.path))
-            }
-            button.toolTip = file.path; documents.append(button)
-        }
-        if !documents.isEmpty {
-            addDocumentView(sectionHeading("文档与验收", icon: "doc.text", color: PanelStyle.violet))
-            for offset in stride(from: 0, to: documents.count, by: 2) {
-                var pair = Array(documents[offset..<min(offset+2, documents.count)])
-                if pair.count == 1 { pair.append(NSView()) }
-                let row = stack(pair, horizontal: true, spacing: 8); row.distribution = .fillEqually
-                for view in pair {
-                    view.heightAnchor.constraint(equalToConstant: 32).isActive = true
-                    if let button = view as? ActionButton { button.accent(PanelStyle.violet); button.lineBreakMode = .byTruncatingTail; button.setContentHuggingPriority(.defaultLow, for: .horizontal) }
-                }
-                addDocumentView(row)
-            }
-        }
 
         let usageExpanded = expandedUsage.contains(item.id)
         let usageToggle = ActionButton(usageExpanded ? "收起明细" : "展开明细") { [weak self] in
@@ -3016,6 +3098,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         let autoComposeTitle = AXIsProcessTrusted() ? "自动新建会话并预填（已生效）" : "授权自动新建会话并预填（未生效）…"
         for (title, action) in [
             ("打开全栈网页端 (V2) ↗", #selector(openWebV2)),
+            ("按飞书链接/ID 导入纯前端需求…", #selector(importFeishuFromMenu)),
             ("同步迭代需求 (MCP)", #selector(syncRequirements)),
             ("一键更新工作台", #selector(runManualSelfUpdate)),
             ("强制重编并更新工作台", #selector(runForceSelfUpdate)),
@@ -3030,6 +3113,583 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出迭代工作台", action: #selector(quitApp), keyEquivalent: "q"); quit.target = self; menu.addItem(quit)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.minY), in: more)
+    }
+
+    @objc private func importFeishuFromMenu() {
+        promptImportFeishuRequirement()
+    }
+
+    private func promptImportFeishuRequirement() {
+        let alert = NSAlert()
+        alert.messageText = "按飞书链接 / ID 导入需求"
+        alert.informativeText = "适用于纯前端或非后端主责的飞书需求（如 https://project.feishu.cn/xlb/story/detail/7209706644 或 7209706644）。导入后自动匹配迭代、PRD 与妙记，并受保护不会被刷新移出。"
+        alert.addButton(withTitle: "立即导入")
+        alert.addButton(withTitle: "取消")
+        let inputField = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
+        inputField.placeholderString = "粘贴飞书需求链接或 10 位需求 ID"
+        alert.accessoryView = inputField
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            let val = inputField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !val.isEmpty else {
+                showNotice("请输入飞书需求链接或需求 ID。", warning: true)
+                return
+            }
+            performBridgeAction("importFeishuRequirement", fields: ["input": val], success: "已导入飞书需求并写入本地工作台。")
+        }
+    }
+
+    private func openQoderSession(for item: Requirement) {
+        performBridgeAction("openQoderSession", fields: ["id": item.id], success: "已直连 Qoder 原会话。")
+    }
+
+    private func updateDagNode(_ item: Requirement, nodeKey: String, status: String, evidence: String) {
+        performBridgeAction(
+            "updateDagNode",
+            fields: ["id": item.id, "nodeKey": nodeKey, "status": status, "evidence": evidence],
+            success: status == "skipped" ? "已跳过该步骤。" : "已更新流水线进度。"
+        )
+    }
+
+    private func dispatchDagToQoder(_ item: Requirement, nodeKey: String? = nil, copyOnly: Bool = false) {
+        showNotice(copyOnly ? "正在生成本步最新全栈提示词…" : "正在将本步指令发往 Qoder 原会话…")
+        let bridge = self.bridge, workspace = configuration.workspace
+        var fields: [String: Any] = ["id": item.id, "copyOnly": copyOnly]
+        if let k = nodeKey, !k.isEmpty { fields["nodeKey"] = k }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> [String: Any] in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("dispatchNodeToQoder", fields: fields)
+                return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            }
+            DispatchQueue.main.async { [weak self] in
+                switch result {
+                case .success(let obj):
+                    if let prompt = obj["prompt"] as? String, !prompt.isEmpty {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(prompt, forType: .string)
+                    }
+                    let msg = (obj["message"] as? String) ?? (copyOnly ? "已复制本步提示词。" : "已发往 Qoder 原会话并同步复制到剪贴板。")
+                    self?.showNotice(copyOnly ? "\(msg)（已复制到剪贴板）" : msg)
+                    self?.refresh(includeBridge: true)
+                case .failure(let error):
+                    self?.showNotice(error.localizedDescription, warning: true)
+                }
+            }
+        }
+    }
+
+    private func updateMcpStatusUI() {
+        let effOk = mcpStatus?.efficiency?.configured ?? false
+        let obsOk = mcpStatus?.observability?.configured ?? false
+        mcpStatusButton.title = effOk ? "MCP ✓" : "MCP 未配"
+        mcpStatusButton.chip(effOk ? PanelStyle.teal : PanelStyle.amber, selected: false)
+        mcpStatusButton.toolTip = "轻舟 MCP：\(effOk ? "已配置" : "未配置 PAT") | 观测 MCP：\(obsOk ? "已配置" : "未配置")（点击实测连通性）"
+    }
+
+    private func checkMcpHealthAction() {
+        showNotice("正在探测轻舟 MCP 连通性…")
+        performBridgeAction("checkMcpHealth", fields: [:], success: "轻舟 MCP 连通正常。")
+    }
+
+    private func syncQingzhouMcpAction(for item: Requirement) {
+        showNotice("正在通过轻舟 MCP 同步 #\(item.id) 任务与分支…")
+        performBridgeAction("syncQingzhouMcp", fields: ["id": item.id], success: "已通过轻舟 MCP 同步任务与分支上下文。")
+    }
+
+    private func promptPrepareQingzhouBranch(for item: Requirement) {
+        let taskServices = (item.deliveryContext?.tasks ?? []).compactMap(\.application).filter { !$0.isEmpty }
+        let repoNames = (item.repos ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }.filter { !$0.isEmpty }
+        let candidates = Array(Set(taskServices + repoNames)).sorted()
+        let alert = NSAlert()
+        alert.messageText = "轻舟 MCP 一键建分支并绑迭代"
+        alert.informativeText = "直接调用轻舟 MCP 自动补齐代码任务、创建需求分支并绑定规划迭代（强制锚定版本号 \(item.version)，绝不误建次日分支）。"
+        alert.addButton(withTitle: "MCP 建分支并绑迭代")
+        alert.addButton(withTitle: "取消")
+
+        let box = NSStackView()
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 6
+        box.frame = NSRect(x: 0, y: 0, width: 340, height: 86)
+
+        let svcField = NSTextField(frame: NSRect(x: 0, y: 0, width: 336, height: 24))
+        svcField.stringValue = candidates.first ?? ""
+        svcField.placeholderString = candidates.isEmpty ? "服务名，如 som-mall / erp-mall / som-web" : "可选：\(candidates.joined(separator: " / "))"
+
+        let row2 = NSStackView()
+        row2.orientation = .horizontal
+        row2.spacing = 8
+        let sidePopup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 120, height: 24), pullsDown: false)
+        sidePopup.addItems(withTitles: ["BACKEND", "PC", "APP"])
+        let iterField = NSTextField(frame: NSRect(x: 0, y: 0, width: 180, height: 24))
+        iterField.stringValue = item.version
+        iterField.placeholderString = "规划迭代 YYYYMMDD（如 20270111）"
+        row2.addArrangedSubview(sidePopup)
+        row2.addArrangedSubview(iterField)
+
+        box.addArrangedSubview(svcField)
+        box.addArrangedSubview(row2)
+        alert.accessoryView = box
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            let svc = svcField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !svc.isEmpty else {
+                showNotice("请输入轻舟服务名。", warning: true)
+                return
+            }
+            let side = sidePopup.titleOfSelectedItem ?? "BACKEND"
+            let iter = iterField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            showNotice("正在通过轻舟 MCP 为 \(svc)（\(side)）建分支并绑定 I\(iter.isEmpty ? item.version : iter)…")
+            let bridge = self.bridge, workspace = configuration.workspace
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { () -> [String: Any] in
+                    try bridge.ensureRunning(workspace: workspace)
+                    var fields: [String: Any] = [
+                        "id": item.id,
+                        "service": svc,
+                        "ownerSide": side,
+                        "autoAddTask": true,
+                        "bindIteration": true,
+                    ]
+                    if !iter.isEmpty { fields["iterationDate"] = iter }
+                    let data = try bridge.request("prepareQingzhouBranch", fields: fields)
+                    return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+                }
+                DispatchQueue.main.async { [weak self] in
+                    switch result {
+                    case .success(let obj):
+                        self?.showNotice((obj["message"] as? String) ?? "已通过轻舟 MCP 完成建分支并绑定迭代。")
+                        self?.refresh(includeBridge: true)
+                    case .failure(let error):
+                        self?.showNotice(error.localizedDescription, warning: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func promptSkipDevDeploy(for item: Requirement) {
+        let services = Array(Set((item.deliveryContext?.tasks ?? []).compactMap(\.application).filter { !$0.isEmpty })).sorted()
+        let alert = NSAlert()
+        alert.messageText = "轻舟跳过 dev 直发 test"
+        alert.informativeText = "绕过故障或卡住的 dev 环境，直接调用轻舟 MCP 独立触发 test 构建部署。"
+        alert.addButton(withTitle: "跳过 dev 发 test")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = services.first ?? ""
+        field.placeholderString = services.isEmpty ? "服务名，如 erp-mall 或 som-web" : "可选：\(services.joined(separator: " / "))"
+        alert.accessoryView = field
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            let svc = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !svc.isEmpty else {
+                showNotice("请输入要发测的轻舟服务名。", warning: true)
+                return
+            }
+            showNotice("正在跳过 dev 触发 \(svc) 轻舟 test 发布…")
+            let bridge = self.bridge, workspace = configuration.workspace
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { () -> [String: Any] in
+                    try bridge.ensureRunning(workspace: workspace)
+                    let data = try bridge.request("deployQingzhouTest", fields: ["id": item.id, "service": svc, "skipDev": true, "skipMerge": false])
+                    return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+                }
+                DispatchQueue.main.async { [weak self] in
+                    switch result {
+                    case .success(let obj):
+                        self?.showNotice((obj["message"] as? String) ?? "已触发跳过 dev 直发 test。")
+                        self?.refresh(includeBridge: true)
+                    case .failure(let error):
+                        self?.showNotice(error.localizedDescription, warning: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func renderDagPipelineSection(_ item: Requirement) {
+        guard let dag = item.dagSummary, dag.total > 0 else { return }
+        let expanded = expandedDagPipeline.contains(item.id)
+        let toggleBtn = ActionButton(expanded ? "收起 17 步" : "展开全部 \(dag.total) 步") { [weak self] in
+            guard let self else { return }
+            if self.expandedDagPipeline.contains(item.id) { self.expandedDagPipeline.remove(item.id) } else { self.expandedDagPipeline.insert(item.id) }
+            self.render()
+        }
+        toggleBtn.isBordered = false; toggleBtn.contentTintColor = PanelStyle.blue
+        addDocumentView(stack([
+            sectionHeading("全栈流水线进度（\(dag.done)/\(dag.total)）", icon: "flowchart", color: PanelStyle.blue),
+            spacer(),
+            toggleBtn,
+        ], horizontal: true))
+
+        let body = stack(spacing: 8)
+        let curName = dag.currentNodeName ?? "全部节点已完成"
+        let curStage = dag.currentNodeStage.map { "阶段 \($0) · " } ?? ""
+        let curStatus = dag.currentNodeStatus ?? "done"
+        let statusColorVal: NSColor = curStatus == "done" ? PanelStyle.teal : (curStatus == "blocked_external" ? PanelStyle.red : (curStatus == "waiting_human" ? PanelStyle.amber : (curStatus == "running" ? PanelStyle.blue : .secondaryLabelColor)))
+        let statusTextMap = ["pending": "待推进", "running": "进行中", "waiting_human": "待确认", "blocked_external": "外部阻塞", "done": "已完成", "skipped": "已跳过", "failed": "异常"]
+        let headRow = stack([
+            text("\(curStage)\(curName)", size: 12, weight: .semibold, color: PanelStyle.ink, lines: 2),
+            spacer(),
+            ColorBadge(statusTextMap[curStatus] ?? curStatus, color: statusColorVal, size: 10),
+        ], horizontal: true, spacing: 6)
+        body.addArrangedSubview(headRow)
+
+        if let curKey = dag.currentNodeKey, let curNode = dag.nodes?.first(where: { $0.key == curKey }), let hint = curNode.gateHint, !hint.isEmpty {
+            body.addArrangedSubview(text(hint, size: 11, color: .secondaryLabelColor, lines: 0))
+        }
+
+        if item.inIteration {
+            var ops: [NSView] = []
+            let runBtn = ActionButton("一键续推到 Qoder") { [weak self] in
+                self?.dispatchDagToQoder(item, nodeKey: dag.currentNodeKey, copyOnly: false)
+            }
+            runBtn.accent(PanelStyle.blue, primary: true)
+            runBtn.toolTip = "将当前步骤最新全栈提示词（含奥卡姆三文档、内置浏览器测前端硬门禁）直发 Qoder 原会话"
+            ops.append(runBtn)
+
+            let copyBtn = ActionButton("复制本步提示词") { [weak self] in
+                self?.dispatchDagToQoder(item, nodeKey: dag.currentNodeKey, copyOnly: true)
+            }
+            copyBtn.chip(PanelStyle.violet, selected: false)
+            ops.append(copyBtn)
+
+            if dag.currentNodeSkippable == true, let curKey = dag.currentNodeKey, curStatus != "done", curStatus != "skipped" {
+                let skipBtn = ActionButton("跳过此步") { [weak self] in
+                    self?.updateDagNode(item, nodeKey: curKey, status: "skipped", evidence: "研发在 Mac 插件确认跳过方案逐项讲解，直通飞书设计/接口文档")
+                }
+                skipBtn.chip(PanelStyle.amber, selected: false)
+                skipBtn.toolTip = "跳过方案逐项讲解，直接进入下一步写回飞书设计 & 接口文档"
+                ops.append(skipBtn)
+            }
+
+            let syncMcpBtn = ActionButton("同步轻舟 MCP") { [weak self] in
+                self?.syncQingzhouMcpAction(for: item)
+            }
+            syncMcpBtn.chip(PanelStyle.teal, selected: false)
+            syncMcpBtn.toolTip = "通过轻舟 MCP 实时同步代码任务、需求分支、PRD 链接与负责人"
+            ops.append(syncMcpBtn)
+
+            let branchMcpBtn = ActionButton("MCP 建分支") { [weak self] in
+                self?.promptPrepareQingzhouBranch(for: item)
+            }
+            branchMcpBtn.chip(PanelStyle.blue, selected: false)
+            branchMcpBtn.toolTip = "通过轻舟 MCP 自动补齐任务、创建需求分支并绑定规划迭代（强制锚定版本号日期）"
+            ops.append(branchMcpBtn)
+
+            if (dag.currentNodeStage ?? 0) >= 4 {
+                let skipDevBtn = ActionButton("跳过 dev 发 test") { [weak self] in
+                    self?.promptSkipDevDeploy(for: item)
+                }
+                skipDevBtn.chip(PanelStyle.teal, selected: false)
+                skipDevBtn.toolTip = "绕过 dev 故障，通过轻舟 MCP 直接触发独立 test 构建部署"
+                ops.append(skipDevBtn)
+            }
+            ops.append(spacer())
+            body.addArrangedSubview(stack(ops, horizontal: true, spacing: 6))
+        }
+
+        if expanded, let nodes = dag.nodes {
+            let sep = NSBox(); sep.boxType = .separator; body.addArrangedSubview(sep)
+            for node in nodes {
+                let stLabel = statusTextMap[node.status] ?? node.status
+                let stCol: NSColor = node.status == "done" ? PanelStyle.teal : (node.status == "waiting_human" ? PanelStyle.amber : (node.status == "running" ? PanelStyle.blue : .secondaryLabelColor))
+                var rowItems: [NSView] = [
+                    ColorBadge("S\(node.stage)", color: .secondaryLabelColor, size: 9),
+                    text(node.shortName ?? node.name, size: 11, weight: .medium, color: PanelStyle.ink),
+                    spacer(),
+                ]
+                if node.skippable == true && node.status != "done" && node.status != "skipped" {
+                    let sBtn = ActionButton("跳过") { [weak self] in
+                        self?.updateDagNode(item, nodeKey: node.key, status: "skipped", evidence: "研发在 Mac 插件跳过此步")
+                    }
+                    sBtn.isBordered = false; sBtn.contentTintColor = PanelStyle.amber; sBtn.font = .systemFont(ofSize: 10, weight: .medium)
+                    rowItems.append(sBtn)
+                }
+                rowItems.append(ColorBadge(stLabel, color: stCol, size: 9))
+                body.addArrangedSubview(stack(rowItems, horizontal: true, spacing: 6))
+                if let ev = node.evidence, !ev.isEmpty {
+                    let evLbl = text("   \(ev)", size: 10, color: .secondaryLabelColor, lines: 2)
+                    evLbl.toolTip = ev
+                    body.addArrangedSubview(evLbl)
+                }
+            }
+        }
+        fillWidth(body)
+        addDocumentView(FrostedSurface(body, accent: PanelStyle.blue))
+    }
+
+    private func feishuDocColor(_ category: String?) -> NSColor {
+        switch category {
+        case "prd": return PanelStyle.blue
+        case "design": return PanelStyle.teal
+        case "api": return NSColor.systemCyan
+        case "test": return PanelStyle.amber
+        case "minutes": return PanelStyle.violet
+        case "release": return PanelStyle.amber
+        default: return .secondaryLabelColor
+        }
+    }
+
+    private func formatLocalFileSize(_ bytes: Int?) -> String {
+        let n = Double(bytes ?? 0)
+        if n < 1024 { return "\(Int(n)) B" }
+        if n < 1024 * 1024 { return String(format: "%.1f KB", n / 1024.0) }
+        return String(format: "%.2f MB", n / (1024.0 * 1024.0))
+    }
+
+    private func renderDocsCenterSection(_ item: Requirement) {
+        let feishuDocs = item.feishuDocs ?? []
+        let localDocs = item.localDocs ?? []
+        let legacyLinks = item.links ?? []
+        let legacyLocal = item.localArtifacts ?? []
+
+        if feishuDocs.isEmpty && localDocs.isEmpty && legacyLinks.isEmpty && legacyLocal.isEmpty {
+            return
+        }
+
+        let summaryMeta = "飞书 \(feishuDocs.count) 篇 · 本地 \(localDocs.count) 份"
+        addDocumentView(stack([
+            sectionHeading("关联文档与本地产出", icon: "doc.text", color: PanelStyle.violet),
+            spacer(),
+            text(summaryMeta, size: 10, color: .secondaryLabelColor),
+        ], horizontal: true))
+
+        let cardBody = stack(spacing: 10)
+
+        // 1. 飞书文档（点击直接跳转浏览器打开）
+        if !feishuDocs.isEmpty {
+            cardBody.addArrangedSubview(text("飞书文档（点击跳转 ↗）", size: 11, weight: .semibold, color: .secondaryLabelColor))
+            for offset in stride(from: 0, to: feishuDocs.count, by: 2) {
+                var pair: [NSView] = []
+                for doc in feishuDocs[offset..<min(offset + 2, feishuDocs.count)] {
+                    let badge = doc.badge ?? "飞书"
+                    let btn = ActionButton("[\(badge)] \(doc.label) ↗") {
+                        if let u = URL(string: doc.url) { NSWorkspace.shared.open(u) }
+                    }
+                    btn.accent(feishuDocColor(doc.category))
+                    btn.lineBreakMode = .byTruncatingTail
+                    btn.toolTip = "\(doc.label)\n来源：\(doc.source ?? "需求上下文")\n\(doc.url)"
+                    btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+                    btn.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                    pair.append(btn)
+                }
+                if pair.count == 1 { pair.append(NSView()) }
+                let row = stack(pair, horizontal: true, spacing: 8); row.distribution = .fillEqually
+                cardBody.addArrangedSubview(row)
+            }
+        } else if !legacyLinks.isEmpty {
+            for offset in stride(from: 0, to: legacyLinks.count, by: 2) {
+                var pair: [NSView] = legacyLinks[offset..<min(offset + 2, legacyLinks.count)].map { linkButton($0.name + " ↗", target: $0.url) }
+                if pair.count == 1 { pair.append(NSView()) }
+                let row = stack(pair, horizontal: true, spacing: 8); row.distribution = .fillEqually
+                for v in pair { v.heightAnchor.constraint(equalToConstant: 30).isActive = true }
+                cardBody.addArrangedSubview(row)
+            }
+        }
+
+        // 2. 本地生成文档（核心 + 仓库设计 + 画板预览图置顶展示；其余过程文件可一键展开）
+        if !localDocs.isEmpty {
+            if !feishuDocs.isEmpty { let sep = NSBox(); sep.boxType = .separator; cardBody.addArrangedSubview(sep) }
+            cardBody.addArrangedSubview(text("本地生成文档（点击弹窗查看全文 / 图片）", size: 11, weight: .semibold, color: .secondaryLabelColor))
+            let primary = localDocs.filter { d in
+                d.group == "core" || d.group == "worktree" || (d.group == "feishu_assets" && d.kind == "image")
+            }
+            let extra = localDocs.filter { d in
+                !(d.group == "core" || d.group == "worktree" || (d.group == "feishu_assets" && d.kind == "image"))
+            }
+
+            let addLocalGrid: ([LocalDocItem]) -> Void = { list in
+                for offset in stride(from: 0, to: list.count, by: 2) {
+                    var pair: [NSView] = []
+                    for doc in list[offset..<min(offset + 2, list.count)] {
+                        let tag = doc.kind == "image" ? "IMG" : (doc.group == "worktree" ? (doc.repo ?? "REPO") : (doc.ext?.replacingOccurrences(of: ".", with: "").uppercased() ?? "DOC"))
+                        let label = doc.title ?? doc.name
+                        let btn = ActionButton("[\(tag)] \(label) (\(self.formatLocalFileSize(doc.size)))") { [weak self] in
+                            self?.openLocalDocPreview(item: item, doc: doc)
+                        }
+                        let tint: NSColor = doc.kind == "image" ? PanelStyle.violet : (doc.group == "worktree" ? PanelStyle.teal : PanelStyle.blue)
+                        btn.accent(tint)
+                        btn.lineBreakMode = .byTruncatingTail
+                        btn.toolTip = "\(label)\n\(doc.relPath ?? doc.name)\n点击在线查看全文"
+                        btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+                        btn.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                        pair.append(btn)
+                    }
+                    if pair.count == 1 { pair.append(NSView()) }
+                    let row = stack(pair, horizontal: true, spacing: 8); row.distribution = .fillEqually
+                    cardBody.addArrangedSubview(row)
+                }
+            }
+
+            if !primary.isEmpty {
+                addLocalGrid(primary)
+            } else {
+                cardBody.addArrangedSubview(text("尚未生成核心交付文档，可展开下方查看过程/迭代共享文档。", size: 11, color: .secondaryLabelColor))
+            }
+
+            if !extra.isEmpty {
+                let isExtraOpen = expandedExtraDocs.contains(item.id)
+                let extraBtn = ActionButton(isExtraOpen ? "收起其余 \(extra.count) 份过程文件与源稿" : "展开其余 \(extra.count) 份过程文件、Mermaid 源码与迭代共享文档") { [weak self] in
+                    guard let self else { return }
+                    if self.expandedExtraDocs.contains(item.id) { self.expandedExtraDocs.remove(item.id) } else { self.expandedExtraDocs.insert(item.id) }
+                    self.render()
+                }
+                extraBtn.isBordered = false; extraBtn.contentTintColor = .secondaryLabelColor; extraBtn.font = .systemFont(ofSize: 11, weight: .medium)
+                cardBody.addArrangedSubview(stack([extraBtn, spacer()], horizontal: true))
+                if isExtraOpen { addLocalGrid(extra) }
+            }
+        } else if !legacyLocal.isEmpty {
+            for file in legacyLocal {
+                let btn = ActionButton(file.name + " ↗") {
+                    guard file.path.hasPrefix(self.configuration.workspace + "/") || file.path.hasPrefix(NSHomeDirectory() + "/") else { return }
+                    NSWorkspace.shared.open(URL(fileURLWithPath: file.path))
+                }
+                btn.accent(PanelStyle.violet); btn.toolTip = file.path
+                cardBody.addArrangedSubview(btn)
+            }
+        }
+
+        fillWidth(cardBody)
+        addDocumentView(FrostedSurface(cardBody, accent: PanelStyle.violet))
+    }
+
+    private func openLocalDocPreview(item: Requirement, doc: LocalDocItem) {
+        if doc.kind == "binary", let path = doc.path {
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            return
+        }
+        if doc.kind == "image", let path = doc.path, let image = NSImage(contentsOfFile: path) {
+            presentLocalDocWindow(title: doc.title ?? doc.name, subtitle: "\(doc.relPath ?? doc.name) · \(formatLocalFileSize(doc.size))", path: path, content: nil, image: image)
+            return
+        }
+        showNotice("正在读取本地文档 \(doc.name)…")
+        let bridge = self.bridge, workspace = configuration.workspace
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> [String: Any] in
+                try bridge.ensureRunning(workspace: workspace)
+                let data = try bridge.request("readLocalDoc", fields: ["id": item.id, "key": doc.key])
+                return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let obj):
+                    let content = obj["content"] as? String ?? ""
+                    let fullPath = (obj["path"] as? String) ?? doc.path ?? ""
+                    let truncated = (obj["truncated"] as? Bool) == true
+                    let sub = "\(doc.relPath ?? doc.name) · \(self.formatLocalFileSize(doc.size))\(truncated ? " · 已截断前 512KB" : "")"
+                    self.presentLocalDocWindow(title: doc.title ?? doc.name, subtitle: sub, path: fullPath, content: content, image: nil)
+                case .failure(let error):
+                    self.showNotice(error.localizedDescription, warning: true)
+                }
+            }
+        }
+    }
+
+    private func presentLocalDocWindow(title: String, subtitle: String, path: String, content: String?, image: NSImage?) {
+        docPreviewWindow?.close()
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 640),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = title
+        win.center()
+        win.isReleasedWhenClosed = false
+
+        let container = NSView(frame: win.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 860, height: 640))
+        container.autoresizingMask = [.width, .height]
+
+        let header = NSStackView()
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 8
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        let metaLbl = text(subtitle, size: 11, color: .secondaryLabelColor)
+        metaLbl.lineBreakMode = .byTruncatingMiddle
+        header.addArrangedSubview(metaLbl)
+        header.addArrangedSubview(spacer())
+
+        if let textContent = content, !textContent.isEmpty {
+            let copyAllBtn = ActionButton("复制全文") { [weak self] in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(textContent, forType: .string)
+                self?.showNotice("已复制文档完整内容。")
+            }
+            copyAllBtn.chip(PanelStyle.blue, selected: false)
+            header.addArrangedSubview(copyAllBtn)
+        }
+        if !path.isEmpty {
+            let copyPathBtn = ActionButton("复制路径") { [weak self] in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(path, forType: .string)
+                self?.showNotice("已复制本地路径：\(path)")
+            }
+            copyPathBtn.chip(.secondaryLabelColor, selected: false)
+            header.addArrangedSubview(copyPathBtn)
+
+            let openExtBtn = ActionButton("默认打开 ↗") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            }
+            openExtBtn.chip(PanelStyle.teal, selected: false)
+            header.addArrangedSubview(openExtBtn)
+
+            let finderBtn = ActionButton("Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            }
+            finderBtn.chip(.secondaryLabelColor, selected: false)
+            header.addArrangedSubview(finderBtn)
+        }
+
+        container.addSubview(header)
+
+        let contentView: NSView
+        if let img = image {
+            let scrollView = NSScrollView()
+            scrollView.hasVerticalScroller = true
+            scrollView.hasHorizontalScroller = true
+            scrollView.borderType = .bezelBorder
+            let imgView = NSImageView(frame: NSRect(origin: .zero, size: img.size))
+            imgView.image = img
+            imgView.imageScaling = .scaleProportionallyDown
+            scrollView.documentView = imgView
+            contentView = scrollView
+        } else {
+            let scrollView = NSScrollView()
+            scrollView.hasVerticalScroller = true
+            scrollView.borderType = .bezelBorder
+            let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+            textView.isEditable = false
+            textView.isSelectable = true
+            textView.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+            textView.textContainerInset = NSSize(width: 14, height: 14)
+            textView.string = content ?? "（文档为空）"
+            textView.autoresizingMask = [.width]
+            textView.textContainer?.widthTracksTextView = true
+            scrollView.documentView = textView
+            contentView = scrollView
+        }
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(contentView)
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            header.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            contentView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
+            contentView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            contentView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            contentView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
+        ])
+
+        win.contentView = container
+        docPreviewWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
     }
 
     private func renderPrdReviewSection(_ item: Requirement) {
@@ -3091,19 +3751,24 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 : "尚未同步到飞书 PRD 链接，点击刷新需求后自动拉取。"
             body.addArrangedSubview(text(emptyMsg, size: 11, color: .secondaryLabelColor, lines: 0))
         } else {
-            for c in comments.prefix(6) {
-                let state = c.state ?? (c.isSolved == true ? "resolved" : "unreplied")
-                let stColor: NSColor = state == "resolved" ? PanelStyle.teal : (state == "pm_replied" ? PanelStyle.amber : PanelStyle.red)
-                let stText = state == "resolved" ? "已解决" : (state == "pm_replied" ? "产品已回复·待确认" : "待产品回复")
+            for c in comments.prefix(8) {
+                let isWhole = (c.isWhole == true)
+                let state = c.state ?? (isWhole ? "info" : (c.isSolved == true ? "resolved" : "unreplied"))
+                let stColor: NSColor = isWhole
+                    ? .secondaryLabelColor
+                    : (state == "resolved" ? PanelStyle.teal : (state == "pm_replied" ? PanelStyle.amber : PanelStyle.red))
+                let stText = isWhole
+                    ? (state == "resolved" ? "全文评论·已解决" : "全文评论·仅展示")
+                    : (state == "resolved" ? "已解决" : (state == "pm_replied" ? "产品已回复·待确认" : "待产品回复"))
                 let itemStack = stack(spacing: 4)
                 var cHead: [NSView] = [
-                    ColorBadge(c.tag?.isEmpty == false ? c.tag! : "点对点评论", color: stColor, size: 9),
+                    ColorBadge(c.tag?.isEmpty == false ? c.tag! : (isWhole ? "全文评论" : "点对点评论"), color: stColor, size: 9),
                     text(stText, size: 10, weight: .semibold, color: stColor),
                     spacer(),
                 ]
-                if state != "resolved" {
+                if !isWhole && state != "resolved" {
                     let solveBtn = ActionButton("✓ 二次确认解决") { [weak self] in
-                        self?.resolvePrdCommentAction(for: item, commentId: c.commentId, isWhole: c.isWhole == true)
+                        self?.resolvePrdCommentAction(for: item, commentId: c.commentId, isWhole: false)
                     }
                     solveBtn.chip(PanelStyle.teal, selected: state == "pm_replied")
                     solveBtn.font = .systemFont(ofSize: 10, weight: .semibold)
@@ -3268,7 +3933,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 guard let self else { return }
                 switch result {
                 case .success(let msg):
-                    self.refresh(includeBridge: false)
+                    self.refresh(includeBridge: true)
                     self.showNotice(msg)
                     FloatingToast.show(msg)
                 case .failure(let error):
@@ -3331,7 +3996,7 @@ final class WorkbenchController: NSViewController, NSSearchFieldDelegate {
                 guard let self else { return }
                 switch result {
                 case .success(let msg):
-                    self.refresh(includeBridge: false)
+                    self.refresh(includeBridge: true)
                     self.showNotice(msg)
                     FloatingToast.show(msg)
                 case .failure(let error):

@@ -255,6 +255,59 @@ struct PrdReviewState: Codable {
     let comments: [PrdComment]?
 }
 
+struct FeishuDocItem: Codable {
+    let url: String
+    let category: String?
+    let label: String
+    let badge: String?
+    let source: String?
+}
+
+struct LocalDocItem: Codable {
+    let key: String
+    let name: String
+    let title: String?
+    let group: String?
+    let groupLabel: String?
+    let repo: String?
+    let ext: String?
+    let kind: String?
+    let size: Int?
+    let mtimeMs: Double?
+    let relPath: String?
+    let path: String?
+}
+
+struct DagNodeSummary: Codable {
+    let key: String
+    let stage: Int
+    let name: String
+    let shortName: String?
+    let status: String
+    let skippable: Bool?
+    let evidence: String?
+    let gateHint: String?
+}
+
+struct DagSummaryInfo: Codable {
+    let done: Int
+    let total: Int
+    let currentNodeKey: String?
+    let currentNodeName: String?
+    let currentNodeStage: Int?
+    let currentNodeStatus: String?
+    let currentNodeSkippable: Bool?
+    let nodes: [DagNodeSummary]?
+}
+
+struct SessionHealthInfo: Codable {
+    let sessionId: String?
+    let assistantTurns: Int?
+    let toolCalls: Int?
+    let level: String?
+    let advice: String?
+}
+
 // Delivery records may use repository names/paths or richer observations.
 // Normalize only the native display value; the source record stays intact.
 private struct RepositoryReference: Decodable {
@@ -307,7 +360,12 @@ struct Requirement: Codable {
     let productManager: String?
     let qaOwner: String?
     let productDoc: String?
+    let techDoc: String?
     let minutesUrl: String?
+    let dagSummary: DagSummaryInfo?
+    let sessionHealth: SessionHealthInfo?
+    let feishuDocs: [FeishuDocItem]?
+    let localDocs: [LocalDocItem]?
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -342,7 +400,12 @@ struct Requirement: Codable {
         productManager = try? fields.decodeIfPresent(String.self, forKey: .productManager)
         qaOwner = try? fields.decodeIfPresent(String.self, forKey: .qaOwner)
         productDoc = try? fields.decodeIfPresent(String.self, forKey: .productDoc)
+        techDoc = try? fields.decodeIfPresent(String.self, forKey: .techDoc)
         minutesUrl = try? fields.decodeIfPresent(String.self, forKey: .minutesUrl)
+        dagSummary = try? fields.decodeIfPresent(DagSummaryInfo.self, forKey: .dagSummary)
+        sessionHealth = try? fields.decodeIfPresent(SessionHealthInfo.self, forKey: .sessionHealth)
+        feishuDocs = try? fields.decodeIfPresent([FeishuDocItem].self, forKey: .feishuDocs)
+        localDocs = try? fields.decodeIfPresent([LocalDocItem].self, forKey: .localDocs)
     }
 
     var effectivePrdUrl: String? {
@@ -1609,9 +1672,22 @@ struct SelfUpdateStartResponse: Codable {
     let status: SelfUpdateStatus?
 }
 
+struct McpServerStatus: Codable, Equatable {
+    let configured: Bool
+    let endpoint: String?
+    let label: String?
+}
+
+struct McpStatusSummary: Codable, Equatable {
+    let efficiency: McpServerStatus?
+    let observability: McpServerStatus?
+}
+
 struct BridgeSnapshot: Codable {
     let activeClient: String?
     let clients: [ClientStatus]?
+    let mcp: McpStatusSummary?
+    let items: [Requirement]?
     let testToken: TestTokenSummary?
     let qingzhouLane: QingzhouLaneSummary?
     let ocr: OcrRuntimeStatus?

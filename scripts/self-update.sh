@@ -107,8 +107,8 @@ if [[ "$BEHIND" != "0" ]]; then
   TO_COMMIT="$(git rev-parse --short HEAD)"
 fi
 
-# 检查是否需要更新 npm 依赖
-if print -- "$CHANGED_FILES" | grep -Eq '^(package\.json|package-lock\.json)$'; then
+# 检查是否需要更新 npm 依赖（兼容独立仓与 xlb-ai-kit/workbench 单仓前缀）
+if print -- "$CHANGED_FILES" | grep -Eq '^(workbench/)?(package\.json|package-lock\.json)$'; then
   write_status "running" "deps" "检测到依赖变更，正在同步 npm 依赖…"
   if [[ -f "package-lock.json" ]]; then
     npm ci --no-audit --no-fund || npm install --no-audit --no-fund
@@ -136,7 +136,7 @@ fi
 NEED_REBUILD=0
 if [[ "$FORCE_REBUILD" == "1" || ! -d "$INSTALL_APP" ]]; then
   NEED_REBUILD=1
-elif print -- "$CHANGED_FILES" | grep -Eq '^(native/MenuBar/|lib/workflow\.mjs$|scripts/build-menubar\.sh$)'; then
+elif print -- "$CHANGED_FILES" | grep -Eq '^(workbench/)?(native/MenuBar/|lib/workflow\.mjs$|scripts/build-menubar\.sh$)'; then
   NEED_REBUILD=1
 fi
 
@@ -152,6 +152,12 @@ pkill -f "menubar-agent.mjs" 2>/dev/null || true
 sleep 0.5
 nohup zsh "$PROJECT_DIR/scripts/start-menubar-agent.sh" >"$STATUS_DIR/agent.log" 2>&1 </dev/null &
 RESTARTED_AGENT=1
+# 若本地 Web 工作台 server.mjs 正在运行，顺手平滑重启使其同步生效
+if pgrep -f "$PROJECT_DIR/server.mjs" >/dev/null 2>&1; then
+  pkill -f "$PROJECT_DIR/server.mjs" 2>/dev/null || true
+  sleep 0.4
+  nohup node "$PROJECT_DIR/server.mjs" >>"$PROJECT_DIR/.local/server.log" 2>&1 </dev/null &
+fi
 sleep 0.8
 
 if [[ "$REBUILT_APP" == "1" ]]; then

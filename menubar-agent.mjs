@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Store } from './lib/store.mjs';
 import { createMenuBridge } from './lib/menubar-bridge.mjs';
 import { ChromeRequirementReader } from './lib/chrome-requirements.mjs';
+import { MeegleRequirementReader } from './lib/meegle-sync.mjs';
 import { createDefaultRequirementReader } from './lib/efficiency-mcp.mjs';
 import { TokenUsageReader } from './lib/token-usage.mjs';
 import { GATEWAY_ORIGIN, GatewayUsageClient } from './lib/gateway-usage.mjs';
@@ -45,11 +46,12 @@ async function main() {
   }
   const store=new Store(join(root,'.local/workbench.sqlite'));
   const usageReader=new TokenUsageReader({directory,gatewayClient:GATEWAY_ORIGIN ? new GatewayUsageClient() : undefined});
-  const requirementReader=createDefaultRequirementReader({
+  const fallbackReader=createDefaultRequirementReader({
     chromeReader:new ChromeRequirementReader(),
     cachePath:join(root,'.local/efficiency-iteration-map.json'),
   });
-  const app=createMenuBridge({store,requirementReader,usageReader,testTokenPath:join(root,'.local/test-token.json'),qingzhouLanePath:join(root,'.local/qingzhou-lane.json')});
+  const requirementReader=new MeegleRequirementReader({fallbackReader});
+  const app=createMenuBridge({store,rootDir:root,requirementReader,usageReader,testTokenPath:join(root,'.local/test-token.json'),qingzhouLanePath:join(root,'.local/qingzhou-lane.json')});
   await new Promise((resolve,reject)=>{app.server.once('error',reject);app.server.listen(socketPath,resolve);});
   if (!win) await safeChmod(socketPath,0o600);
   await writeFile(configPath+'.tmp',JSON.stringify({socketPath,token:app.token,pid:process.pid}),{mode:0o600});
